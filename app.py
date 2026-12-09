@@ -4992,17 +4992,19 @@ class App:
         if not game.deeplink(link):
             self.refused('Background mode opens Roblox by itself: paste your private server link in Discord and server')
             return
+        self.server.set(link)
         self.auto_reconnect.set(True)                       # rejoins by itself
+        self.remember()                                     # flush pending autosave before reading cfg
         game.ABORT = False
+        cfg = game.load_settings()
         from webui import settings as ws
-        snap = {}
+        snap = {k: v for k, v in cfg.items() if not k.startswith('bg_')}
         for k in ws.SETTINGS:
             if not k.startswith('bg_'):
                 try:
                     snap[k] = ws.get(self, k)
                 except Exception:
                     pass
-        cfg = game.load_settings()
         self.phase('background: checking Windows', DIM)
 
         def go():
