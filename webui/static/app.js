@@ -494,7 +494,7 @@ function askLink() {             // Background mode's Start with no private serv
 }
 
 function askPassword(name) {     // Background mode's first Start: the Windows password once, checked before it is kept
-  return new Promise(done => {   // 'yes' saved, 'without' Background mode off for this Start, '' cancelled
+  return new Promise(done => {   // 'yes' saved, 'without' Background mode off for this Start, 'self' Windows asks, '' cancelled
     const box = h('input', { class: 'in', type: 'password', autocomplete: 'off', 'aria-label': 'Password', placeholder: 'Password, not PIN' });
     const said = h('p', { class: 'hp', 'aria-live': 'polite' });
     const ok = h('button', { class: 'b2 yes', type: 'button', text: 'Start' });
@@ -505,9 +505,12 @@ function askPassword(name) {     // Background mode's first Start: the Windows p
       box, said,
       h('p', { class: 'hp', text: "Don't know it? A parent or whoever set up this PC can help. MMacro checks it with Windows, Windows keeps it " +
         'encrypted on this PC, and it is never sent anywhere.' }),
+      h('p', { class: 'hp', text: 'Rather not? "Sign in myself" keeps no password: each time the Roblox window opens, Windows asks ' +
+        'you to sign in there. Your PIN or face may not be offered there; your password always works.' }),
       h('div', { class: 'btns' },
         h('button', { class: 'b2', type: 'button', text: 'Cancel', onclick: () => d.close('') }),
-        h('button', { class: 'b2', type: 'button', text: 'Start without Background mode', onclick: () => d.close('without') }), ok));
+        h('button', { class: 'b2', type: 'button', text: 'Start without Background mode', onclick: () => d.close('without') }),
+        h('button', { class: 'b2', type: 'button', text: 'Sign in myself', onclick: () => d.close('self') }), ok));
     const save = async () => {
       ok.disabled = true; ok.textContent = 'Checking with Windows...'; said.textContent = '';
       try { await api.do('background.password', { which: 'first', text: box.value }); d.close('yes'); }
@@ -543,6 +546,7 @@ export function runButton() {   // Start / Stop with its key, quiet pulse while 
       if (r?.password_for) {
         const how = await askPassword(r.password_for);
         if (how === 'without') await api.set('bg_on', false);
+        if (how === 'self') await api.set('bg_self', true);
         if (how) await api.do('start');
         else toast('Background mode did not start: it needs that password once', 'bad', 6000);
       }

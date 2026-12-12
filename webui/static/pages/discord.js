@@ -1,7 +1,7 @@
 // Discord and server: webhook and server link (sent to the page only on Show). Send a test shows its real answer.
-import { h, card, button, swap, enter, toast, api, text } from '../app.js';
+import { h, card, button, swap, enter, toast, api, text, toggle, number } from '../app.js';
 
-const COLOUR = { sending: 'var(--muted)', ok: 'var(--good)', bad: 'var(--bad)' };
+const COLOUR = { sending: 'var(--muted)', ok: 'var(--good)', bad: 'var(--bad)', wait: 'var(--muted)', off: 'var(--muted)' };
 let el = {};
 
 function field(id, label, input, hint, ...btns) {
@@ -57,11 +57,41 @@ export default {
       h('p', { class: 'hp dc-sub', text: 'Biomes you picked, merchants and Eden are sent here, with a link to your server' }),
       field('dc-hook', 'Discord webhook', hook.input, 'Gets biome and Eden pings', hook.eye, test),
       el.st,
-      field('dc-server', 'Private server link', link, 'Used for reconnects and biome pings')));
+      field('dc-server', 'Private server link', link, 'Used for reconnects and biome pings'),
+      toggle('fish_vip', 'VIP', "Turn off if you don't own VIP"),
+      toggle('vip_plus', 'VIP+', 'Turn on if you own VIP+ (Auto Fischl buys its cards)'),
+      toggle('walk_abyssal', 'Abyssal for walks', 'Wears Abyssal Hunter for the walks to Stella, Lime and Jake, then takes it off (VIP only)')));
+
+    root.append(card({ title: 'Summary', cls: 'dc-cd' },
+      h('p', { class: 'hp dc-sub', text: 'Run time, biome, fish and biomes seen, sent every few minutes while running' }),
+      toggle('summary_on', 'Send a summary every', 'Minutes', number('summary_min', { width: 64, label: 'Summary minutes' })),
+      toggle('summary_hook', 'To the webhook', 'The webhook above'),
+      toggle('summary_bot', 'To the remote bot', 'Your DMs or the channel set with /alerts')));
+
+    const token = secret('bot_token', 'dc-bot', 'Bot token from the Discord Developer Portal', 'bot_token_set', true);
+    el.botDot = h('span', { class: 'dt' });
+    el.botMsg = h('span');
+    el.botSt = h('div', { class: 'dc-st', role: 'status' }, el.botDot, el.botMsg);
+    root.append(card({ title: 'Remote bot', cls: 'dc-cd' },
+      h('p', { class: 'hp dc-sub', text: 'Start, stop, screenshots, stats, settings and alerts from Discord. Type /help to the bot.' }),
+      toggle('bot_on', 'Remote bot on', 'Runs while MMacro is open'),
+      el.botSt,
+      field('dc-bot', 'Bot token', token.input, 'Developer Portal, your app, Bot, Reset Token. Keep it secret', token.eye),
+      field('dc-owner', 'Discord user ids', text('bot_owner', { placeholder: 'Blank = the bot\'s owner. Commas between ids' }),
+        'Only these accounts can use the bot. Alerts go to the first one'),
+      toggle('bot_stuck', 'Stuck alert', 'A ping with a picture and a Rejoin button when Roblox has not changed for this many minutes',
+        number('bot_stuck_min', { width: 64, label: 'Stuck minutes' })),
+      h('p', { class: 'hp dc-hp', text: 'Invite it with Installation, Guild Install or User Install, scope applications.commands and bot.' })));
   },
 
   tick(s) {
-    for (const f of [el.webhook_url])
+    const b = s.live.bot;
+    if (b) {
+      el.botDot.style.background = COLOUR[b.state] || 'var(--muted)';
+      el.botMsg.textContent = b.text;
+      el.botSt.dataset.state = b.state;
+    }
+    for (const f of [el.webhook_url, el.bot_token])
       f.input.placeholder = s.live[f.set] ? 'Saved. Press Show to see or change it' : f.placeholder;
     const t = s.live.hook_test;
     if (!t || !el.want || t.n < el.want) return;          // only this page's own test

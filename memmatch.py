@@ -35,6 +35,7 @@ CHANCES = 10             # every pair turned costs one, matched or not
 last_shot = None         # end screen PNG, last game
 last_won = []            # 'Item xN' per matched pair, last game
 last_why = ''            # why the last game stopped: all, halt, time, chances, turns or turn_failed
+last_skipped = 0         # cards seen that are on the skip list, last game
 MISSES = os.path.join(game.APP_DIR, 'memory mismatches')     # wrong pairs' cards, newest 30
 SIZE = 64
 INK = 40
@@ -504,8 +505,8 @@ class Board:
             matched = fa is not None and fb is not None and self.same(fa, a, fb, b)
         if matched:
             self.done |= {a, b}
-            n = self.amounts.get(a) or self.amounts.get(b)
-            last_won.append('%s%s' % (self.names.get(a) or self.names.get(b) or 'Unknown item', ' x%d' % n if n else ''))
+            n, k = self.amounts.get(a) or self.amounts.get(b), self.names.get(a) or self.names.get(b)
+            last_won.append('%s%s' % (os.path.splitext(k)[0] if k else 'Unknown item', ' x%d' % n if n else ''))
             self.say('pair_matched n=%d a="%s" b="%s"' % (len(self.done) // 2, self.shown(a), self.shown(b)))
             return True
         for k, f in ((a, fa), (b, fb)):
@@ -524,7 +525,7 @@ class Board:
 
     def play(self):
         """-> pairs matched, or None if the cards never showed. Why it stopped goes in last_why."""
-        global last_why
+        global last_why, last_skipped
         if self.ready() is None:
             return None
         end = time.monotonic() + GAME_S * game.LIMIT
@@ -537,6 +538,7 @@ class Board:
             if why:
                 last_why = why
                 break
+        last_skipped = sum(self.useless(f, k) for k, f in self.faces.items() if k not in self.done)
         return len(self.done) // 2
 
     def finish(self):
@@ -578,8 +580,8 @@ def play(halt, say=print, skip=()):
     if got != 'ready':
         game.click(*o['shut'], park=False)
         return 'wait', (got if isinstance(got, int) else None)
-    global last_shot, last_why
-    last_shot, last_why = None, ''
+    global last_shot, last_why, last_skipped
+    last_shot, last_why, last_skipped = None, '', 0
     del last_won[:]
     board = Board(halt, say, skip)
     for _ in range(TRIES):

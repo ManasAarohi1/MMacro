@@ -244,6 +244,9 @@ def equip(aura, halt, say=print, logged=lambda since: False, other=lambda since:
             say('equip_already aura="%s" via=button' % aura)
             shut()
             return True
+        if state is None and game.shut_daily():   # Daily Rewards can pop over it after joining
+            say('WARN left_open_closed what="Daily Rewards"')
+            state = button()
         if state is None:
             on = logged(0.0)
             say('WARN equip_button_unreadable aura="%s" log_equipped=%s pressed=false hint="odd window shape, press F11"'
@@ -288,3 +291,21 @@ def equip(aura, halt, say=print, logged=lambda since: False, other=lambda since:
     if not halt():
         say('ERROR equip_failed aura="%s" attempts=%d' % (aura, TRIES))
     return False
+
+def unequip(aura, halt, say=print):
+    """Take `aura` off through Aura Storage (its button reads Unequip while worn); True once it is off."""
+    if game.take_foreground() is None or not game.open_by_click('aura_storage', halt):
+        return False
+    cell = find(aura, halt, say)
+    state = button() if cell is not None else None
+    if state != 'unequip':
+        shut()
+        return state == 'equip'             # found and not worn: already off
+    ok = points.click('auraStorageAuraEquipButton', 0.1)
+    end = time.perf_counter() + EQUIP_WAIT_S * game.LIMIT
+    while ok and time.perf_counter() < end and not halt() and button() != 'equip':
+        time.sleep(0.2)
+    off = button() == 'equip'
+    say('unequip_%s aura="%s"' % ('done' if off else 'unsure', aura))
+    shut()
+    return off

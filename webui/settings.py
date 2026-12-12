@@ -191,6 +191,8 @@ SETTINGS = {
     # fishing
     'fish_on': dict(kind='bool'),
     'fish_vip': dict(kind='bool'),
+    'vip_plus': dict(kind='bool', store='cfg', default=False),
+    'walk_abyssal': dict(kind='bool'),
     'fish_sell': dict(kind='int', lo=0, hi=100000),
     'fish_sell_all': dict(kind='bool'),
     'fish_full_check': dict(kind='bool'),
@@ -217,6 +219,9 @@ SETTINGS = {
     'craft_every': dict(kind='int', lo=5, hi=1440),
     'craft_readd': dict(kind='bool'),
     'memory_on': dict(kind='bool'),
+    'fischl_on': dict(kind='bool'),
+    'fischl_skip': dict(kind='multi', store='cfg', default=[], choices=lambda app: [(n, n) for n in mod(app).fischl.ITEMS]),
+    'fischl_points': dict(kind='multi', store='cfg', default=[], choices=lambda app: [(n, n) for n in mod(app).fischl.ITEMS]),
     'quest_on': dict(kind='bool'),
     'quest_kinds': dict(kind='multi', choices=lambda app: list(mod(app).questboard.KINDS.items())),
     'hunt_aura': dict(kind='text', max=80),
@@ -240,7 +245,7 @@ SETTINGS = {
 }
 
 
-SECRET = ('webhook_url',)       # never in /api/state; the page asks for it with discord.reveal
+SECRET = ('webhook_url', 'bot_token')       # never in /api/state; the page asks for it with discord.reveal
 
 
 def _var(app, key):

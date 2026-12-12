@@ -36,7 +36,7 @@ LOST_S = 1.5             # bar colour gone: click slow
 NEXT_PX = 6
 FILL_MIN = 130           # fill >= ~166, empty bar = 40% of the world <= ~102; ponytail: a very bright world under HDR can pass it
 NO_BITE_S = 30.0
-FISH_BUTTON_S = 5.0         # after a catch the Fish button is back by then, else the failsafe (no 30 s wait)
+FISH_BUTTON_S = 3.0         # after a catch the Fish button is back by then, else the failsafe (no 30 s wait)
 REEL_MIN_S = 1.0
 BAR_SHOWS_S = 1.5
 GONE_LOOKS = 3          # misses in a row = reel over
@@ -1287,16 +1287,17 @@ class Fisher:
         self.since_sell = 0
         return True
 
-    def failsafe(self, what):
+    def failsafe(self, what, send=True):
         self.say('WARN failsafe msg="%s"' % what)
-        if self.report:
+        if self.report and send:
             self.report(what[:1].upper() + what[1:])
         catch_shut()                                          # a catch window over the shop hides its buttons
         if confirm_shown() and confirm_off(lambda: game.ABORT):  # and Sell Confirm blocks Close
             self.say('WARN left_open_closed what="Sell Confirm"')
         points.click('fishingShopCloseButton', 0.2)          # a leftover shop covers all
         for name, shut in (('Memory Match', memmatch.shut_board), ('Daily Rewards', game.shut_daily),
-                           ('NPC dialogue', lambda: points.leave_dialogue(skip=True))):
+                           ('NPC dialogue', lambda: points.leave_dialogue(skip=True)),
+                           ('NPC talk', lambda: points.skip_talk(self.say))):
             try:                                            # so do these, left up
                 if shut():
                     self.say('WARN left_open_closed what="%s"' % name)
@@ -1360,6 +1361,7 @@ class Fisher:
                 return False
             self.say('WARN flarg_no_dialogue attempt=%d/%d next=%s' % (
                 trip, SHOP_TRIPS, 'walk_again' if trip < SHOP_TRIPS else 'fish_without_selling'))
+            points.skip_talk(self.say)          # a talk left up eats E
             if trip == SHOP_TRIPS and selling:
                 self.since_sell = 0             # retry after the next batch, not every fish
         if not nap(0.2, halt) or not walk(self.spot_route, halt):
@@ -1439,7 +1441,7 @@ class Fisher:
         got = total or got
         why, left = last_buy.get('why'), last_buy.get('restock')
         wait = (left + 60 if left else 3600) if why in ('bought', 'sold_out') else \
-            NO_POINTS_S if why == 'no_points' else RETRY_S
+            NO_POINTS_S if why == 'no_points' or got is None else RETRY_S     # None: pressed, the shop said no
         self.shop_next[item] = time.monotonic() + wait
         self.say('shop_auto item="%s" got=%s why=%s next_s=%d' % (item, got, why or 'failed', wait))
         return True
@@ -1590,7 +1592,8 @@ class Fisher:
         self.say('no_bite_icon stage=%d idle=%d peak=%d needs=%d' % (self.stage, self.idle, peak, cutoff(self.idle)))
         first, again = (why, why + ' again') if why else ('no bite in %d s' % NO_BITE_S, 'still no bite')
         self.failsafe({1: first + ': casting again', 3: first + ': casting again', 2: again + ': walking back to the spot',
-                       0: again + ': a full bag looks like this - selling'}[self.stage])
+                       0: again + ': a full bag looks like this - selling'}[self.stage],
+                      send=not (why and self.stage in (1, 3)))      # a missed Fish button only recasts: log only
         fclick('fishingMinigameResultCloseButton', 0.1)
         if self.stage in (1, 3):
             if not nap(1.0, halt):

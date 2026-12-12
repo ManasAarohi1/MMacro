@@ -126,7 +126,6 @@ export default {
     el.sellAmount = number('fish_sell_amount', { width: 72, label: 'Sell amount' });
 
     const walking = card({ title: 'Walking' },
-      toggle('fish_vip', 'VIP', "Turn off if you don't own VIP"),
       row('Fishing buttons', 'Only needed if a click misses the bar or the shop', button('Calibrate', 'calibrate')));
 
     const selling = card({ title: 'Selling' },

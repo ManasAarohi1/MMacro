@@ -6,3 +6,4 @@ mousekey>=1.0
 opencv-python>=4.8
 rapidocr_onnxruntime>=1.4,<1.5
 pywebview==6.2.1
+discord.py>=2.4,<3

@@ -79,6 +79,8 @@ export default {
       toggle('bg_on', 'Background mode', 'MMacro plays Roblox in its own window, so you can use your PC at the same time.',
         below('bg_on', el.lines, buttons(el.show))),
       row('Before you start', 'What is left to do. This list changes as you fix things', sub(el.check)),
+      toggle('bg_self', 'Sign in myself', 'On: MMacro keeps no Windows password, and Windows asks you to sign in each time the ' +
+        'Roblox window opens (your PIN or face may not be offered there; your password works). Off: Start asks for the password once'),
       row('Window size', 'How big the Roblox window is', select('bg_size', { label: 'Window size' })),
       row('More options', 'A second account in a second window', el.moreBtn),
       el.more);
