@@ -13,7 +13,6 @@ import re
 import stat
 import subprocess
 import sys
-import threading
 import time
 from ctypes import wintypes
 
@@ -29,7 +28,7 @@ ROOT = os.path.join(os.environ.get('ProgramData') or r'C:\ProgramData', 'MMacro'
 LOCAL = os.path.join(os.getenv('LOCALAPPDATA') or os.path.expanduser('~'), 'MMacro')
 SNAPSHOT = os.path.join(LOCAL, 'background_settings.json')   # same account only: may hold a webhook link
 DEFAULTS = {'bg_on': False, 'bg_swap': False, 'bg_ready': None, 'bg_refused': None, 'bg_size': SIZES[0], 'bg_rdp': False, 'bg_rdp_user': os.environ.get('USERNAME', ''), 'bg_second_on': False, 'bg_second_multi': False, 'bg_per_window': 4, 'bg_second': '',
-            'bg_pw': '', 'bg_second_pw': '', 'bg_self': False}
+            'bg_pw': '', 'bg_second_pw': ''}
 WORKER = False                               # True in the headless copy inside the background session
 ALTS = 'all'                                 # the alts this window plays: 'all', 'none', or window 1 / 2's share
 STALE_S = 15.0
@@ -66,7 +65,7 @@ def ask(where):
 
 def write(path, d):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = '%s.%d.%d.tmp' % (path, os.getpid(), threading.get_ident())     # two Starts at once each have their own
+    tmp = '%s.%d.tmp' % (path, os.getpid())
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(d, f)
     for i in range(10):
@@ -97,7 +96,7 @@ def uses_rdp(cfg):
 def needs_password(cfg):
     """The account whose Windows password Start must ask for once (none saved, or Windows refuses it now), else None.
     Both ways need it: Remote Desktop signs in with it, and Windows' own second desktop asks for it after a PIN sign-in."""
-    if cfg.get('bg_on') is not True or cfg.get('bg_self') is True:     # "Sign in myself": Windows asks in the window
+    if cfg.get('bg_on') is not True:
         return None
     name = rdp_user(cfg) if uses_rdp(cfg) else os.environ.get('USERNAME', '')
     pw = unprotect(cfg.get('bg_pw') or '')
@@ -159,10 +158,10 @@ def start_facts(cfg, f):
     """One line on how this PC's Background mode is set up, for logs.txt."""
     dll = 'rdpwrapkit' if is_wrap(f.get('dll')) else 'windows' if is_stock(f.get('dll')) else 'other'
     return ('start_check route=%s targets=%s size=%dx%d password=%s termsrv=%s child_sessions=%s one_per_user=%s '
-            'hello_only=%s pin_sign_in=%s rdp_off=%s store_only=%s edition=%s riot=%s'
+            'hello_only=%s pin_sign_in=%s rdp_off=%s store_only=%s edition=%s'
             % ('remote_desktop' if uses_rdp(cfg) else 'child', ','.join(targets(cfg)), *size_of(cfg),
                'saved' if cfg.get('bg_pw') else 'none', dll, f.get('child_on'), f.get('one_per_user'), f.get('hello_only'),
-               f.get('pin'), f.get('rdp_off'), f.get('store_only'), f.get('edition') or '?', riot_open()))
+               f.get('pin'), f.get('rdp_off'), f.get('store_only'), f.get('edition') or '?'))
 
 
 # ------------------------------------------------------------------ Windows facts
@@ -457,20 +456,18 @@ def facts():
     try:
         f['edition'] = _reg(winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Windows NT\CurrentVersion', 'EditionID') or ''
         f['dll'] = service_dll()
+        f['hello_only'] = _reg(winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device',
+                               'DevicePasswordLessBuildVersion') == 2
         ts = r'SYSTEM\CurrentControlSet\Control\Terminal Server'
         f['rdp_off'] = _reg(winreg.HKEY_LOCAL_MACHINE, ts, 'fDenyTSConnections') == 1
-        last = str(_reg(winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI',
-                        'LastLoggedOnProvider')).upper()
-        f['pin'] = last == '{D6886603-9D2F-4EB2-B667-1971041FA96B}'
-        f['hello_only'] = (_reg(winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device',
-                                'DevicePasswordLessBuildVersion') == 2
-                           and last != '{60B78E88-EAD8-445C-9CFD-0B87F74EA6CD}')    # last sign-in by password: it works
+        f['pin'] = str(_reg(winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI',
+                            'LastLoggedOnProvider')).upper() == '{D6886603-9D2F-4EB2-B667-1971041FA96B}'
         f['one_per_user'] = _reg(winreg.HKEY_LOCAL_MACHINE, ts, 'fSingleSessionPerUser') != 0
         on = wintypes.BOOL()
         if ctypes.windll.wtsapi32.WTSIsChildSessionsEnabled(ctypes.byref(on)):
             f['child_on'] = bool(on.value)
         import game
-        f['store_only'] = not (game.player_command('roblox') or game.player_command('roblox-player'))
+        f['store_only'] = game.player_command('roblox') is None
     except Exception:
         pass
     return f
@@ -491,14 +488,14 @@ def problems(cfg, f=None):
             if not is_stock(f['dll']):
                 out.append((True, 'Pause RDPWrapKit while Background mode runs.') if cfg.get('bg_swap') is True
                            else (False, 'Another program changed how Windows opens a second desktop, so Background mode cannot start.'))
-    rdp = [t for t in ts if t.startswith('rdp:')]
-    if f['hello_only'] and cfg.get('bg_self') is not True and ('child' in ts or any(is_me(t[4:]) for t in rdp)):      # no password to hand over
-        out.append((False, 'Windows only lets you sign in with a PIN or your face. Open Settings > Accounts > '
-                           'Sign-in options, turn off "only allow Windows Hello sign-in" (on Windows 10: "Require Windows '
-                           'Hello sign-in for Microsoft accounts"), then sign out and sign back in with your password.'))
+        if f['hello_only']:
+            out.append((False, 'Windows only lets you sign in with a PIN or your face. Open Settings > Accounts > '
+                               'Sign-in options, turn off "only allow Windows Hello sign-in", then sign out and sign '
+                               'back in with your password.'))
     if f.get('store_only'):
         out.append((False, 'Background mode needs Roblox from roblox.com, not the Microsoft Store one. Install it from '
                            'roblox.com/download, then press Start again.'))
+    rdp = [t for t in ts if t.startswith('rdp:')]
     if 'rdp:' in rdp:
         out.append((False, 'Pick your Windows account under "Use Remote Desktop".'))
     if rdp:
@@ -685,20 +682,17 @@ def task():
 
 TASK_XML = """<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-<Triggers><LogonTrigger><UserId>%(who)s</UserId></LogonTrigger>
-%(more)s</Triggers>
+<Triggers><LogonTrigger><UserId>%(who)s</UserId></LogonTrigger></Triggers>
 <Principals><Principal id="Author"><UserId>%(who)s</UserId><LogonType>InteractiveToken</LogonType></Principal></Principals>
 <Settings><MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
 <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>4</Priority></Settings>
 <Actions Context="Author"><Exec><Command>%(exe)s</Command><Arguments>%(args)s</Arguments></Exec></Actions>
 </Task>"""
-RECONNECT = '<SessionStateChangeTrigger><StateChange>RemoteConnect</StateChange><UserId>%s</UserId></SessionStateChangeTrigger>'
 
 
 def arm(on=True):
-    """The worker starts at every sign-in or reconnect of this account while Background mode is on (a sign-in task:
-    the session skips startup apps, see quiet_startup) and leaves at once outside a background session. Reconnect
-    too: a session left signed in (its worker gone) is joined again, with no sign-in."""
+    """The worker starts at every sign-in of this account while Background mode is on (a sign-in task: the session
+    skips startup apps, see quiet_startup) and leaves at once outside a background session."""
     import tempfile
     from xml.sax.saxutils import escape
     hide = {'creationflags': 0x08000000, 'capture_output': True}
@@ -707,16 +701,12 @@ def arm(on=True):
         return
     cmd = command('--bg-worker')
     who = ntpath.join(os.environ.get('USERDOMAIN', ''), os.environ.get('USERNAME', ''))
-    for more in (RECONNECT % escape(who), ''):          # Windows refuses the reconnect part: sign-in alone, as before
-        with tempfile.NamedTemporaryFile('w', suffix='.xml', delete=False, encoding='utf-16') as f:
-            f.write(TASK_XML % {'who': escape(who), 'exe': escape(cmd[0]), 'more': more,
-                                'args': escape(subprocess.list2cmdline(cmd[1:]))})
-        try:
-            r = subprocess.run(['schtasks', '/create', '/tn', task(), '/xml', f.name, '/f'], **hide)
-        finally:
-            os.remove(f.name)
-        if not r.returncode:
-            break
+    with tempfile.NamedTemporaryFile('w', suffix='.xml', delete=False, encoding='utf-16') as f:
+        f.write(TASK_XML % {'who': escape(who), 'exe': escape(cmd[0]), 'args': escape(subprocess.list2cmdline(cmd[1:]))})
+    try:
+        r = subprocess.run(['schtasks', '/create', '/tn', task(), '/xml', f.name, '/f'], **hide)
+    finally:
+        os.remove(f.name)
     if r.returncode:
         raise OSError('Windows would not add the sign-in task: %s' % (r.stderr or r.stdout).decode('mbcs', 'replace').strip())
 
@@ -742,11 +732,6 @@ def send(do, user=None):
     write(path, {'n': n, 'do': do, 'at': time.time()})
 
 
-def want_shot(user=None):
-    """The Discord bot wants a picture: its own file, so a picture every few seconds never hides a Start or Stop."""
-    write(os.path.join(folder(user), 'shot.json'), {'at': time.time()})
-
-
 def statuses(user=None):
     """{target: worker status} for this account's windows, fresh ones only."""
     out = {}
@@ -766,16 +751,11 @@ def hosts(user=None):
     return out
 
 
-def wait_connected(target, wait_s=180, halt=lambda: False, since=None):
-    """The window's state once it shows the session ('connected'), has closed since `since`, or wait_s is up."""
-    start, st = time.time(), ''
-    path = os.path.join(folder(), 'host-%s.json' % tag(target))
-    while time.time() < start + wait_s and not halt():
-        h = hosts().get(target)
-        if h is None:                                   # gone: its last words, if from this try
-            h = read(path)
-            h = h if h.get('at', 0) >= (since or start) and h.get('state', '').startswith('closed') else {}
-        st = h.get('state', '')
+def wait_connected(target, wait_s=180, halt=lambda: False):
+    """The window's state once it shows the session ('connected'), has closed, or wait_s is up."""
+    end, st = time.time() + wait_s, ''
+    while time.time() < end and not halt():
+        st = hosts().get(target, {}).get('state', '')
         if st and st not in ('starting', 'connecting', 'closing') and not st.startswith('waiting'):
             break
         time.sleep(0.5)
@@ -809,13 +789,12 @@ def no_worker(target, host=None, status=None):
 def summary(cfg):
     """What the outer UI shows: running, phase, a line per window."""
     st, hs = statuses(), hosts()
-    lines, running, phase, wall, run = [], False, '', 0, {}
+    lines, running, phase, wall = [], False, '', 0
     for t in targets(cfg):
         name = t[4:] if t.startswith('rdp:') and t[4:] else 'Roblox window'
         s, h = st.get(t), hs.get(t)
         if s:
             running = running or bool(s.get('running'))
-            run = run or (s if s.get('stats') else {})
             phase = phase or s.get('phase', '')
             wall = wall or s.get('run_wall', 0)
             lines.append('%s: %s%s' % (name, ('playing (%s)' % s['phase'] if s.get('phase') else 'playing') if s.get('running')
@@ -823,32 +802,11 @@ def summary(cfg):
                                        ', %d alt%s open' % (s['alts'], '' if s['alts'] == 1 else 's') if s.get('alts') else ''))
         elif h and no_worker(t, h, s):
             lines.append('%s: %s' % (name, no_worker(t)))
-        elif h and h.get('state') == 'connecting' and time.time() - h.get('opened', time.time()) > 90:
-            lines.append("%s: still connecting. Sign in to %s once on this PC with its password (Switch user), sign "
-                         "out, then press Stop and Start again." % (name, name))
         elif h:
             lines.append('%s: %s' % (name, h.get('state', 'connecting')))
         else:
             lines.append('%s: window closed' % name)
-    if hs and riot_open():
-        lines.append(RIOT_SAYS)
-    return {'running': running, 'phase': phase, 'run_wall': wall, 'lines': lines,
-            'stats': run.get('stats'), 'pending': run.get('pending')}
-
-
-RIOT = {'riotclientservices.exe', 'riot client.exe', 'valorant-win64-shipping.exe', 'leagueclient.exe',
-        'league of legends.exe'}
-RIOT_SAYS = ("A Riot game is open. Riot's anti-cheat can close Roblox in the Background window, so it keeps "
-             'rejoining: close the Riot game and the Riot Client while Background mode plays.')
-_riot = [0, False]
-
-
-def riot_open():
-    """A Riot game or the Riot Client is running (looked up at most every 10 s)."""
-    if time.time() - _riot[0] > 10:
-        import psutil
-        _riot[:] = [time.time(), any((p.info['name'] or '').lower() in RIOT for p in psutil.process_iter(['name']))]
-    return _riot[1]
+    return {'running': running, 'phase': phase, 'run_wall': wall, 'lines': lines}
 
 
 def open_windows(cfg):
@@ -1053,8 +1011,7 @@ def host_main(target, w, h):
     if ctypes.get_last_error() == 183:
         return 0                                    # this window is already open
     path = os.path.join(folder(), 'host-%s.json' % tag(target))
-    state = {'target': target, 'pid': os.getpid(), 'session': session_of(os.getpid()), 'state': 'starting', 'at': time.time(),
-             'opened': time.time()}
+    state = {'target': target, 'pid': os.getpid(), 'session': session_of(os.getpid()), 'state': 'starting', 'at': time.time()}
     started, logged = time.time(), ['']
     log('window_open target=%s size=%dx%d' % (target, w, h))
     def say(**kw):
@@ -1083,8 +1040,7 @@ def host_main(target, w, h):
     u.DefWindowProcW.restype = ctypes.c_ssize_t
     box = {'ax': None, 'rdp': None, 'was': 0, 'frame': (0, 0), 'gone_at': None, 'shown': False, 'text': ''}
 
-    mine = _cfg().get('bg_self') is True and targets(_cfg())[0] == target     # "Sign in myself": no password handed over
-    asks = mine or (target == 'child' and not unprotect(_cfg().get('bg_pw') or ''))   # Windows asks for it
+    asks = target == 'child' and not unprotect(_cfg().get('bg_pw') or '')   # Windows asks for it
     g = ctypes.windll.gdi32
     u.BeginPaint.restype = ctypes.c_void_p
     u.BeginPaint.argtypes = u.EndPaint.argtypes = [wintypes.HWND, ctypes.c_void_p]
@@ -1117,13 +1073,11 @@ def host_main(target, w, h):
         if time.time() - st.get('at', 0) > 5:                   # an earlier run's file: no MMacro in there now
             st = {}
         stuck = now == 1 and no_worker(target, state, st)
-        show = stuck or bool(st.get('roblox')) or (asks and now == 1 and not st)    # stuck or signing in: show what Windows shows
-        text = (no_worker(target) if stuck else 'Starting Roblox...') if now == 1 else (
-            ('Windows asks you to sign in here: your PIN or password works' if target == 'child' else
-             'Windows asks you to sign in here: type your Windows password') if asks else 'Connecting...')
+        show = stuck or bool(st.get('roblox'))                  # stuck: show what Windows shows
+        text = (no_worker(target) if stuck else 'Starting Roblox...') if now == 1 else ('Windows asks you to sign in here once: your PIN or password works' if asks else 'Connecting...')
         if show != box['shown'] or text != box['text']:         # the session's own desktop only shows when stuck
             if not box['gone_at']:
-                log('window_shows %s' % ('session' if show and not st.get('roblox') else 'roblox' if show else 'text="%s"' % text))
+                log('window_shows %s' % ('session' if stuck else 'roblox' if show else 'text="%s"' % text))
             box['shown'], box['text'] = show, text
             u.ShowWindow(box['ax'], 8 if show else 0)
             u.InvalidateRect(hwnd, None, True)
@@ -1219,7 +1173,7 @@ def host_main(target, w, h):
             rdp.set('Server', 'localhost')
             pw = unprotect(_cfg().get('bg_pw') or '')
             me = os.environ.get('USERNAME', '')
-            if pw and not mine and password_ok(me, pw) is not False:                 # after a PIN sign-in Windows would
+            if pw and password_ok(me, pw) is not False:                 # after a PIN sign-in Windows would
                 rdp.set('UserName', me)                                             # ask for it in the window
                 adv.set('ClearTextPassword', pw)
         else:
@@ -1227,7 +1181,7 @@ def host_main(target, w, h):
             rdp.set('UserName', target[4:])
             cfg = _cfg()
             first = targets(cfg)[0] == target
-            adv.set('ClearTextPassword', '' if mine else unprotect(cfg.get('bg_pw' if first else 'bg_second_pw') or ''))
+            adv.set('ClearTextPassword', unprotect(cfg.get('bg_pw' if first else 'bg_second_pw') or ''))
             adv.set('AuthenticationLevel', 0)                   # this PC's own certificate: no warning
         rdp.set('DesktopWidth', w)
         rdp.set('DesktopHeight', h)
@@ -1350,7 +1304,6 @@ class Worker:
         self.seen, self.showing, self.multi, self.was_showing = None, False, False, False
         self.build = build_id()                 # as started: an exe replaced since then is a newer MMacro
         self.stopping = False
-        self.shot_at = time.time()
 
     def run(self):
         while True:
@@ -1369,7 +1322,6 @@ class Worker:
             elif self.seen is None and not self.same and want and outer_alive(want):
                 self.seen = 'auto'                                  # another account's own MMacro: start by itself
                 self.app.root.after(0, self.obey, 'start')
-            self.shot()
             self.outer_gone(want)
             self.window_gone()
             self.front()
@@ -1410,16 +1362,6 @@ class Worker:
             a.start()
         elif do == 'stop' and a.running:
             a.stop('Stop pressed in the main MMacro')
-        elif do == 'rejoin' and a.running and a.auto_reconnect.get() and a.need_rejoin is None:
-            a.need_rejoin = 'rejoin asked from Discord'
-
-    def shot(self):
-        """The Discord bot asked for a picture (same Windows account only)."""
-        path = os.path.join(self.where, 'shot.json')
-        at = read(path).get('at', 0) if self.same and mine_folder(path) else 0
-        if at > self.shot_at:
-            self.shot_at = at
-            threading.Thread(target=self.m.game.screenshot, args=('bot_shot.png',), daemon=True).start()
 
     def outdated(self):
         """Start came from another MMacro (updated, or the exe after the source): this window starts that one, which
@@ -1463,11 +1405,9 @@ class Worker:
             self.m.note('background', 'WARN front_failed type=%s msg="%s"' % (type(e).__name__, e))
 
     def report(self):
-        a, now = self.app, time.monotonic()
-        st = getattr(a, 'stats', None) if a.running else None   # the main window's Stats page shows this run
+        a = self.app
         try:
             write(self.status, {'target': self.target, 'at': time.time(), 'running': bool(a.running),
-                                'stats': st.summary(now) if st else None, 'pending': st.pending(now) if st else None,
                                 'phase': getattr(a, 'phase_text', '') or '', 'run_wall': getattr(a, 'run_wall', 0) or 0,
                                 'session': session_of(os.getpid()), 'roblox': self.showing,
                                 'alts': len(self.m.multi_accounts.RUN),

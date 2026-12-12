@@ -200,12 +200,7 @@ function gameCard() {
       row('Quests to dismiss', 'Comma-separated, e.g. Give Warp Potion to Jake. A quest with all those words is dismissed '
         + 'instead of done. Tab fills in the quest shown; clicking away puts names right', questBox()),
       row('Player Hunt aura', 'Put on in the public server; its skills are spammed',
-        text('hunt_aura', { width: 200, label: 'Player Hunt aura' }))),
-    toggle('fischl_on', 'Auto Fischl shop', 'Buys from his daily shop once a day, when it changes'),
-    when('fischl_on', toggle('fish_vip', 'VIP', 'Also buys the VIP card on his last page'),
-      toggle('vip_plus', 'VIP+', 'Also buys the two VIP+ cards on his last page'),
-      row('Never buy', 'Buys every item he sells except these', sub(chips('fischl_skip', { label: 'Never buy' }))),
-      row('Pay with Points', 'These are paid with dark points, the rest with Coins', sub(chips('fischl_points', { label: 'Pay with Points' })))));
+        text('hunt_aura', { width: 200, label: 'Player Hunt aura' }))));
 }
 
 // Quests to dismiss: Tab takes the suggested name; leaving the box (or Enter) fixes every name

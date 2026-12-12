@@ -250,7 +250,7 @@ def _event(app, kind, name, server, data):
     rare = m.is_rare(data)
     for hook in cfg.get('multi_hooks') or []:
         mode = mode_of(hook, base, rare)
-        if mode == 'off' or hook.get('off') or hook.get('accounts') and not set(hook['accounts']) & set(who):
+        if mode == 'off' or hook.get('accounts') and not set(hook['accounts']) & set(who):
             continue
         role = hook.get('roles', {}).get(base)
         ping = ('<@&%s>' % role if role else '@everyone') if mode == 'ping' else ''
@@ -307,14 +307,12 @@ def check_hooks(v):
     if not isinstance(v, list) or len(v) > 25:
         raise ValueError('needs a list of up to 25 webhooks')
     for h in v:
-        if not isinstance(h, dict) or set(h) - {'name', 'url', 'accounts', 'modes', 'roles', 'off'}:
+        if not isinstance(h, dict) or set(h) - {'name', 'url', 'accounts', 'modes', 'roles'}:
             raise ValueError('a webhook has unknown parts')
         if not isinstance(h.get('url'), str) or not URL.fullmatch(clean(h['url'])):
             raise ValueError('each webhook needs its https:// link')
         if not isinstance(h.get('name', ''), str) or len(h.get('name', '')) > 40:
             raise ValueError('names are up to 40 characters')
-        if not isinstance(h.get('off', False), bool):
-            raise ValueError('off is true or false')
         acc = h.get('accounts', [])
         if not isinstance(acc, list) or len(acc) > 200 or not all(isinstance(a, str) for a in acc):
             raise ValueError('accounts needs a list of names')

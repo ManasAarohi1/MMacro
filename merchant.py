@@ -333,7 +333,7 @@ def open_shop(halt, say=print):
             return False
         if go > 1 and shop_up():                        # a late click opened it after all
             return True
-        if go == 1 or not points.dialogue_up():         # first E always: scenery can look like the choices
+        if not points.dialogue_up():                    # green and red together: a glow fakes only one
             game.down('e')
             time.sleep(0.1)
             game.up('e')

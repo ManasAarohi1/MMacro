@@ -5,7 +5,6 @@ import ctypes
 import io
 import json
 import os
-import re
 import sys
 import time
 
@@ -39,8 +38,6 @@ FRAMES = {      # fixed-shape windows: (left, top, width) on a w x h client
     'merchantShop': lambda w, h: (0.95 * w - min(w / 2, h * 1.15), h / 2 - min(w / 2, h * 1.15) / 4.6,
                                   min(w / 2, h * 1.15)),
     'dialogue': lambda w, h: (w / 2 - min(w / 2, h * 0.27 * 3.031) / 2, 0.625 * h, min(w / 2, h * 0.27 * 3.031)),
-    'dailyShop': lambda w, h: (w / 2 - min(0.4 * w, 0.4 * h * 1.823) / 2, h / 2 - min(0.4 * w, 0.4 * h * 1.823) / 3.646,
-                               min(0.4 * w, 0.4 * h * 1.823)),
 }
 
 
@@ -48,9 +45,9 @@ def sizes():
     return list(_sizes())
 
 
-def _nearest(cw, ch, name=None):
-    """Closest stored size (that has `name`): same shape first, then nearest height."""
-    return min((s for s in _sizes() if name is None or name in _sizes()[s]), key=lambda s: (round(abs(s[0] / s[1] - cw / ch), 2), abs(s[1] - ch)))
+def _nearest(cw, ch):
+    """Closest stored size: same shape first, then nearest height."""
+    return min(_sizes(), key=lambda s: (round(abs(s[0] / s[1] - cw / ch), 2), abs(s[1] - ch)))
 
 
 def _lerp(xs, ys, x):
@@ -90,25 +87,24 @@ def rule_box(name):
         return None
     s = game.window_scale(w)
     own = (round(cw / s), round(ch / s))        # Roblox layout size, before DPI stretch
-    exact = name in _sizes().get(own, ())       # a size stored before this box was added scales from another
-    size = own if exact else _nearest(*own, name)
+    size = own if own in _sizes() else _nearest(*own)
     l, t, bw, bh = _sizes()[size][name]
-    if name.startswith(WINDOWS) and not exact:
+    if name.startswith(WINDOWS) and own not in _sizes():
         # half the client wide, fixed shape: width sets the scale
         s = cw / size[0]
         y = lambda v: y0 + ch / 2 + (v - size[1] / 2) * s
         return round(x0 + l * s), round(y(t)), round(x0 + (l + bw) * s), round(y(t + bh))
     frame = next((f for k, f in FRAMES.items() if name.startswith(k)), None)
-    if frame and not exact:
+    if frame and own not in _sizes():
         (fl, ft, fw), (ol, ot, ow) = frame(*size), frame(cw, ch)
         k = ow / fw
         return (round(x0 + ol + (l - fl) * k), round(y0 + ot + (t - ft) * k),
                 round(x0 + ol + (l + bw - fl) * k), round(y0 + ot + (t + bh - ft) * k))
-    if name.startswith('fishingMinigame') and not exact:
+    if name.startswith('fishingMinigame') and own not in _sizes():
         l, t, bw, bh = (_result_box(name, *own, size) if 'Result' in name else _bar_box(name, *own))
         size = own
     sx, sy = cw / size[0], ch / size[1]
-    if name.startswith('collection') and not exact:
+    if name.startswith('collection') and own not in _sizes():
         # Collection sits below the fixed-height top bar
         bar = TOPBAR * s
         y = lambda v: round(y0 + bar + (v - TOPBAR) * (ch - bar) / (size[1] - TOPBAR))
@@ -176,17 +172,11 @@ def forget(name=None):
     _save()
 
 
-def _spot(by, w):
-    """Where sight found `by` at this window size, or None. A spot found against other stored boxes is stale."""
-    at, a = _spots().get(_key(w), {}).get(by), rule_box(by)
-    return at if at and a and len(at) > 3 and at[3] == a[2] - a[0] else None
-
-
 def box(name):
     """(left, top, right, bottom) on screen, where sight found its window; None with no Roblox window."""
     b = rule_box(name)
     by, w = seen_by(name), game.roblox_window()
-    at = _spot(by, w) if b is not None and by and w is not None else None
+    at = _spots().get(_key(w), {}).get(by) if b is not None and by and w is not None else None
     if at is None:
         return b
     a = rule_box(by)
@@ -273,7 +263,7 @@ def look(name):
     if by is None or w is None:
         return False
     key = _key(w)
-    if _spot(by, w):
+    if by in _spots().get(key, {}):
         return True
     if time.monotonic() - _tried.get((key, by), -RETRY_S) < RETRY_S:
         return False
@@ -295,8 +285,7 @@ def look(name):
     x, y, m = a[0] + again[0], a[1] + again[1], again[3]
     if max(abs(x - (b[0] + b[2]) / 2), abs(y - (b[1] + b[3]) / 2)) <= SAME_PX and abs(m - 1) <= 0.02:
         x, y, m = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, 1.0       # sight agrees: keep the exact rule spot
-    _spots().setdefault(key, {})[by] = [round(float(x - x0) / cw, 5), round(float(y - y0) / ch, 5), round(float(m), 3),
-                                          b[2] - b[0]]
+    _spots().setdefault(key, {})[by] = [round(float(x - x0) / cw, 5), round(float(y - y0) / ch, 5), round(float(m), 3)]
     _save()
     print('button_seen name=%s size=%s moved=%d,%d scale=%.2f score=%.2f' % (
         by, key, round(x - (b[0] + b[2]) / 2), round(y - (b[1] + b[3]) / 2), m, again[2]))
@@ -384,53 +373,3 @@ def leave_dialogue(tries=3, gap=0.3, skip=False):
             except Exception:
                 pass
     return pressed
-
-
-BEHIND = {'fishing', 'location', 'sols', 'world', 'main', 'island'}     # the Fishing window shows these there
-
-
-def talk_parts():
-    """Screen boxes of a talk box's name line and its "Click to skip." line, from its text box; None if unknown."""
-    b = box('dialogueSkipDialogue')
-    if b is None:
-        return None
-    l, t, r, bottom = b
-    h = (bottom - t) / 0.52                         # the text box is 0.33-0.85 of the talk box's height
-    top = t - 0.33 * h
-    return ((l, round(top + 0.074 * h), r, round(top + 0.274 * h)),
-            (l, round(top + 0.85 * h), round(l + (r - l) * 0.2 / 0.7), round(top + 0.925 * h)))
-
-
-def talk_up():
-    """The speaker's name if a talk box is up (read, not by colour: choiceless ones too), else ''."""
-    import merchant
-    parts = talk_parts()
-    if parts is None:
-        return ''
-    name_img, hold_img = (game.grab(p) for p in parts)
-    words = [w for w in re.findall(r"[A-Za-z']{3,}", ' '.join(merchant.read_lines(name_img)))
-             if game.fold(w) not in BEHIND]
-    hold = ' '.join(merchant.read_lines(cv2.resize(hold_img, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)))
-    if words or game.fuzzy_has(hold, 'skip') or game.fuzzy_has(hold, 'click'):
-        return ' '.join(words) or '?'
-    return ''
-
-
-def skip_talk(say=print, tries=8):
-    """Click through a talk box left up (one with no choices covers Fish and stops talking to Flarg). True if one was."""
-    name = talk_up()
-    if not name:
-        return False
-    l, t, r, bottom = box('dialogueSkipDialogue')
-    at = (round(l + 0.85 * (r - l)), (t + bottom) // 2)     # its right side, off our Fish button
-    for n in range(tries):
-        if dialogue_up():
-            leave_dialogue(skip=True)
-        else:
-            game.click(*at, park=False)
-        time.sleep(0.7)
-        if not talk_up():
-            say('talk_skipped name="%s" clicks=%d' % (name, n + 1))
-            return True
-    say('WARN talk_stuck name="%s" clicks=%d' % (name, tries))
-    return True
