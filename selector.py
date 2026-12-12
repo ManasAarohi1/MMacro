@@ -218,8 +218,7 @@ def status(lines):
 
 
 def close(lines=()):
-    """Click its X, shifted by the title's offset. Repeat while it is up (a slow PC can miss a click), so it
-    never sits over fishing."""
+    """Click its X, shifted by the title's offset. Repeat while it is up: a slow PC can miss a click, and it must not sit over fishing."""
     b = points.box('biomeSelectorCloseButton')
     if b is None:
         return

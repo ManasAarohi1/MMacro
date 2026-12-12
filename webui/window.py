@@ -27,8 +27,8 @@ class Api:
     """window.pywebview.api for the page."""
 
     def __init__(self, pid):
-        # ponytail: private (_) on purpose: pywebview walks every public attribute of js_api to expose it, and
-        # walking the Window's .NET objects never ends: a stack overflow in the compiled exe.
+        # ponytail: private (_) on purpose: pywebview walks the public attributes of js_api, and that walk
+        # never ends on the Window's .NET objects (stack overflow in the exe).
         self._pid = pid
         self._window = None
 

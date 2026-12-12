@@ -53,6 +53,10 @@ DEFAULTS = {
     "buy_list": "",
     "fish_on": False,
     "fish_vip": True,
+    "fischl_on": False,
+    "fischl_skip": [],
+    "fischl_points": [],
+    "walk_abyssal": False,
     "fish_sell": 0,
     "fish_sell_all": True,
     "fish_full_check": True,
@@ -115,11 +119,17 @@ def save_settings(cfg):
         return merged
 
 
+def _client_image():
+    if roblox_window() is None:             # never a picture of the desktop
+        raise LookupError('no Roblox window')
+    return Image.fromarray(grab(client_box((0.0, 0.0, 1.0, 1.0))))
+
+
 def screenshot(name):
     """Save the Roblox client to the app folder. Never raises."""
     try:
         os.makedirs(APP_DIR, exist_ok=True)
-        Image.fromarray(grab(client_box((0.0, 0.0, 1.0, 1.0)))).save(os.path.join(APP_DIR, name))
+        _client_image().save(os.path.join(APP_DIR, name))
     except Exception:
         pass
 
@@ -128,7 +138,7 @@ def shot_png():
     """The Roblox client as PNG bytes for a webhook, or None. Never raises."""
     try:
         buf = io.BytesIO()
-        Image.fromarray(grab(client_box((0.0, 0.0, 1.0, 1.0)))).save(buf, 'PNG')
+        _client_image().save(buf, 'PNG')
         return buf.getvalue()
     except Exception:
         return None
@@ -239,8 +249,8 @@ def _same_client(run):
 
 
 def player_logs(log_dir=LOG_DIR):
-    """Game client logs, newest first."""
-    found, alts = [], _alts('log')
+    """Game client logs, newest first. A log stamped ahead of the clock is skipped."""
+    found, alts, ahead = [], _alts('log'), time.time() + 60
     for d in log_dirs(log_dir):
         try:
             with os.scandir(d) as entries:
@@ -248,7 +258,31 @@ def player_logs(log_dir=LOG_DIR):
                           if e.name.endswith(".log") and "_Player_" in e.name and "CrashHandler" not in e.name]
         except OSError:
             continue
-    return [p for _, p in sorted(found, key=lambda f: f[0], reverse=True) if p not in alts and not tray_log(p)]
+    alts |= _elsewhere([p for _, p in found])
+    return [p for _, p in sorted(found, key=lambda f: f[0] if f[0] < ahead else 0, reverse=True)
+            if p not in alts and not tray_log(p)]
+
+
+def _elsewhere(paths):
+    """Logs of Roblox clients in another Windows session of this user: same folder, not ours. Each is the log
+    born nearest after that client started."""
+    # ponytail: matched by start time, like claim_log; a log of ours born in the same second can be missed for a poll
+    out, me = set(), None
+    for p in psutil.process_iter(['name']):
+        try:
+            if (p.info['name'] or '').lower() != 'robloxplayerbeta.exe' or mine(p.pid):
+                continue
+            me = me or psutil.Process().username()
+            if p.username() != me:
+                continue
+            t0 = p.create_time()
+            near = [(_stat(f, 'st_ctime') - t0, f) for f in paths]
+            near = [n for n in near if 0 <= n[0] <= 120]
+            if near:
+                out.add(min(near)[1])
+        except psutil.Error:
+            continue
+    return out
 
 
 def newest_log(log_dir=LOG_DIR):
@@ -1055,7 +1089,7 @@ def runs(idx, gap):
 
 
 def move_path(start, end, jitter=3.0, most=40):
-    """Slightly bowed pointer path to near the target: speeds up, then about half the time goes on the last 20%."""
+    """Slightly bowed pointer path to near the target."""
     sx, sy = start
     tx = end[0] + random.uniform(-jitter, jitter)
     ty = end[1] + random.uniform(-jitter, jitter)
@@ -1194,7 +1228,7 @@ def deeplink(text):
         return None
     query = {k.lower(): v[0] for k, v in parse_qs(parts.query).items()}
     path = [seg for seg in parts.path.split('/') if seg]
-    if path and path[0].lower() in ('share', 'share-links', 'share_links'):     # three spellings seen
+    if path and path[0].lower() in ('share', 'share-links', 'share_links'):
         code = query.get('code', '')
         if re.fullmatch(r'[a-fA-F0-9]{32}', code) and query.get('type', '').lower() == 'server':
             return 'roblox://navigation/share_links?code=%s&type=Server' % code
@@ -1418,9 +1452,8 @@ _play_tried = [0.0]
 
 
 def skip_loading(watch, since):
-    """Click the middle of the Roblox window while it loads. On the title screen (the log says menu) with Play not
-    seen, press the calibrated Play spot every PLAY_RETRY_S instead of spamming it. Only before the game logs an
-    aura, and for SKIP_S after `since`. True if it clicked."""
+    """Click the middle of the Roblox window while it loads. On the title screen with Play not seen, press the
+    Play spot every PLAY_RETRY_S. Only before an aura is logged, and for SKIP_S after `since`. True if it clicked."""
     now = time.monotonic()
     if not SKIP_LOADING or in_game(watch) or now - since > SKIP_S or now - _skipped[0] < SKIP_EVERY_S:
         return False
@@ -1438,8 +1471,7 @@ def skip_loading(watch, since):
 
 
 def press_play(watch, stop=lambda: False, say=lambda m: None, timeout=90.0, play_due=None, presses=0):
-    """Click Play while it's up, at most PLAY_PRESSES times (with Skip loading: the Play spot till in game).
-    True once the game started."""
+    """Click Play while it's up, at most PLAY_PRESSES times. True once the game started."""
     end, gone, saved = time.monotonic() + timeout, 0, False
     start = time.monotonic()
     while time.monotonic() < end and not stop():
@@ -1629,17 +1661,21 @@ def came_back(log_dir, stop, wait):
 
 def player_command(scheme):
     """Desktop Roblox's command for this scheme, else the newest RobloxPlayerBeta.exe; None if only the Store one."""
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Classes\%s\shell\open\command' % scheme) as k:
-            command = winreg.QueryValueEx(k, '')[0]
-    except OSError:
-        command = None
-    if isinstance(command, str) and '%1' in command:
-        exe = command.split('"')[1] if command.startswith('"') and command.count('"') > 1 else command.split(' ')[0]
-        if os.path.isfile(exe):
-            return command
-    local = os.environ.get('LOCALAPPDATA') or os.path.expanduser(r'~\AppData\Local')
-    found = glob.glob(os.path.join(glob.escape(local), 'Roblox', 'Versions', '*', 'RobloxPlayerBeta.exe'))
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):     # an install for every user is in the second
+        try:
+            with winreg.OpenKey(hive, r'Software\Classes\%s\shell\open\command' % scheme) as k:
+                command = winreg.QueryValueEx(k, '')[0]
+        except OSError:
+            continue
+        if isinstance(command, str) and '%1' in command:
+            exe = command.split('"')[1] if command.startswith('"') and command.count('"') > 1 else command.split(' ')[0]
+            if os.path.isfile(exe):
+                return command
+    found = []
+    for d in (os.environ.get('LOCALAPPDATA') or os.path.expanduser(r'~\AppData\Local'),
+              os.environ.get('ProgramFiles(x86)'), os.environ.get('ProgramFiles')):
+        if d:
+            found += glob.glob(os.path.join(glob.escape(d), 'Roblox', 'Versions', '*', 'RobloxPlayerBeta.exe'))
     try:
         return '"%s" %%1' % max(found, key=os.path.getmtime) if found else None
     except OSError:
@@ -2015,6 +2051,7 @@ DAILY_WAIT_S = 2.0
 
 
 DAILY_SHOW_S = 10.0
+DAILY_GONE_S = 3.0       # shut this long before it counts as closed
 
 
 def daily_state(rgb=None):
@@ -2036,7 +2073,7 @@ def daily_state(rgb=None):
 
 
 def daily_by_clicks(halt=stopped):
-    """Claim if the window shows a live Claim, then close it. False if no window came up."""
+    """Claim if the window shows a live Claim, then close it. False if no window came up, None if it stayed up."""
     end = time.monotonic() + DAILY_SHOW_S
     state = daily_state()
     while state is None and time.monotonic() < end and not halt():
@@ -2046,11 +2083,15 @@ def daily_by_clicks(halt=stopped):
         return False
     if state == 'claim':
         press_point('daily_claim', settle=1.5)
-    for _ in range(3):
-        press_point('daily_close', settle=0.6)
+    press_point('daily_close', settle=0.6)
+    end, gone = time.monotonic() + DAILY_SHOW_S, time.monotonic()
+    while time.monotonic() - gone < DAILY_GONE_S and time.monotonic() < end and not halt():
         if daily_state() is None:
-            break
-    return state
+            paced(0.3)
+        else:                                   # a slow claim answer shows the window again
+            press_point('daily_close', settle=0.6)
+            gone = time.monotonic()
+    return state if daily_state() is None else None
 
 
 def shut_daily():
@@ -2314,7 +2355,8 @@ def align_camera(stop=lambda: False):
             break
         # below 1440p chat covers Exit; hide it (last go shows it again)
         print('WARN collection_still_open attempt=%d/3 chat=%s' % (go + 1, 'true' if go else 'false'))
-        hide_chat()
+        if not hide_chat() and go:              # chat not seen: press its button anyway, as before
+            press_chat()
         press_point('exit_collection', settle=0.5)
     else:
         if collection_open():
@@ -2397,6 +2439,8 @@ def inventory_shown():
 
 def reopened(halt=stopped):
     """Bring the Inventory back after a cutscene or window shut it. Its search and pick survive."""
+    if not inventory_shown():
+        shut_daily()                            # Daily Rewards pops up over it
     end = time.monotonic() + BACK_S * LIMIT
     while not inventory_shown() and time.monotonic() < end:     # cutscenes give it back
         if halt():
@@ -2567,7 +2611,7 @@ def use_slot(slot, say, settle=0.25, halt=stopped, ours=False, n=1):
 
 def use_picked(pick, look, say, settle=0.25, halt=stopped, ours=False, n=1):
     """Pick a slot, set the amount to n, press Use; True once look() changes. ours: reuse our last pick.
-    More than 1 that does nothing is refused (more than owned or than one Use takes): False at once."""
+    An amount Use can't take (more than owned, or more than one Use takes): False at once."""
     for go in range(USE_TRIES):
         if halt() or not reopened(halt):
             return False
@@ -2621,6 +2665,8 @@ def search_item(term, say, halt, wait, tries=SEARCH_TRIES):
         again = 'retry' if go < tries - 1 else 'give_up'
         if halt():
             return None
+        if go and shut_daily():                 # Daily Rewards can pop over the Inventory after joining
+            say('WARN left_open_closed what="Daily Rewards"')
         if time.monotonic() > end_all:
             say('WARN item_search_timeout term="%s" s=%d' % (term, SEARCH_S * LIMIT))
             return None
@@ -2763,6 +2809,7 @@ def open_by_click(name, halted=lambda: False):
         if halted() or not press_point(name, settle=0.4):
             break
         if not window_seen():
+            shut_daily()                        # Daily Rewards pops up over it
             paced(OPEN_WAIT)
             if not (window_seen() or not sees_windows()):
                 continue

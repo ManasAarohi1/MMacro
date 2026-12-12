@@ -202,11 +202,24 @@ def window_command(url):
     return [exe if os.path.isfile(exe) else sys.executable, '-m', 'webui.window', url, str(os.getpid())]
 
 
+def unblock(base):
+    """A zip unpacked by Windows marks every file as downloaded, and .NET then won't load the window's DLLs."""
+    for d, _, files in os.walk(base):
+        for f in files:
+            if f.lower().endswith('.dll'):
+                try:
+                    os.remove(os.path.join(d, f) + ':Zone.Identifier')
+                except OSError:
+                    pass
+
+
 def launch(app):
     """Web UI in its own window, tk window hidden. Falls back to the tk window if the web one can't open."""
     m = settings.mod(app)
     try:
         srv, url = serve(app)
+        if getattr(sys, 'frozen', False):
+            unblock(getattr(sys, '_MEIPASS', os.path.dirname(sys.executable)))
         err = tempfile.TemporaryFile()
         proc = subprocess.Popen(window_command(url), cwd=os.path.dirname(HERE),
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
@@ -253,6 +266,7 @@ def _watch(app, srv, proc, err):
             end_window(proc)
             srv.shutdown()
             dialogs.uninstall()
+            app.webui = None
             app._set(call=app.root.deiconify)
             return
     code = proc.wait()

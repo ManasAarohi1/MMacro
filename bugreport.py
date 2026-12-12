@@ -1,5 +1,5 @@
 """Report a bug: one zip with the player's words, the end of logs.txt and settings without links or passwords,
-sent to Manas's private reports (relay/ in the dev repo) or kept for Discord."""
+sent to the developer's report relay or kept for Discord."""
 import base64
 import json
 import os

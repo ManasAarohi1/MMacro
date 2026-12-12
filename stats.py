@@ -124,6 +124,7 @@ class Stats:
         self.run = round(time.time())                   # names the run in the history
         self.end = None
         self.last = None
+        self.held = None
         self.reads = 0
         self.saved = (now, collections.Counter())       # time and counts already in the history
 
@@ -132,12 +133,18 @@ class Stats:
 
     def points(self, value):
         """A new fish points reading; returns its change since the last one."""
+        self.reads += 1
+        far = lambda old: old and not old / 3 <= value <= old * 3
+        if far(self.last) and (self.held is None or far(self.held)):
+            self.held = value           # a digit misread or a big buy: counted only if the next reading agrees
+            return 0
+        self.held = None
         change = 0 if self.last is None else value - self.last
         if change > 0:
             self.counts['Fish points gained'] += change
         elif change < 0:
             self.counts['Fish points spent'] -= change
-        self.last, self.reads = value, self.reads + 1
+        self.last = value
         return change
 
     def pending(self, now, wall=None):
@@ -284,6 +291,9 @@ def demo():
     assert c['Used: Biome Randomizer'] == 1, c
     assert s.points(1000) == 0 and s.points(1500) == 500 and s.points(1200) == -300
     assert c['Fish points gained'] == 500 and c['Fish points spent'] == 300
+    assert s.points(7) == 0 and s.points(1250) == 50 and s.points(12500000) == 0 and s.points(1300) == 50 and s.points(1400) == 100
+    assert s.points(200) == 0 and s.points(210) == -1190 and s.points(0) == 0 and s.points(900) == 690     # a real big buy counts
+    assert c['Fish points gained'] == 1390 and c['Fish points spent'] == 1490
     assert readings_for('fishing', 'sell_points before=1200.0 after=1250.0 sell_alls=1') == [1200, 1250]
     assert readings_for('fishing', 'sell_points before=None after=1250.0 sell_alls=1') == [1250] and readings_for('fishing', 'catch n=1') == []
     rec = s.pending(1800.0, wall=1_800_000_000)

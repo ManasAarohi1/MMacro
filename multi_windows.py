@@ -443,7 +443,7 @@ def heap_restore(admin=_admin):
             saved = f.read().strip()
     except OSError:
         raise ValueError('no backup: it was never raised from here')
-    m = SHARED.search(saved)            # older backups kept the whole value: only its number is used
+    m = SHARED.search(saved)            # a backup may hold the whole value: only its number counts
     kb = int(m.group(2)) if m else int(saved) if saved.isdigit() else 0
     if not 1024 <= kb <= HEAP_KB:
         raise ValueError('the backup does not hold a heap size, left alone')

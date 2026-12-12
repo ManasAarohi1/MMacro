@@ -4,8 +4,8 @@ import cv2
 import game, fishing, crafter, points, grail
 
 def legs(k, *steps):
-    """Walk events from legs (keys, secs[, 'jump']) after the Collection camera squaring (S east, W west,
-    A south, D north); 0.1 s between legs, k = time scale (no VIP walks slower)."""
+    """Walk events for legs (keys, secs[, 'jump']), 0.1 s apart; k scales the time. Assumes the camera is
+    squared (S east, W west, A south, D north)."""
     ev, t = [], 0.0
     for st in steps:
         ev += [(t, 'down', c) for c in st[0]]
@@ -17,7 +17,7 @@ def legs(k, *steps):
     return sorted(ev, key=lambda e: e[0])
 
 
-# Every walk leans into a wall to fix its spot (the spawn pad is 12 studs wide), backs off, then jumps the step.
+# Each walk leans into a wall to fix its spot (the spawn pad is narrow), backs off, then jumps the step.
 # Board: line up north, into the step's face, over it, on until the board itself stops it.
 BOARD = (('d', 1.1), ('s', 4.4), ('w', 0.15), ('s', 2.4, 'jump'))
 # Jake: south to his counter's row, into the step, over it, east until his counter stops it.
@@ -31,7 +31,8 @@ KINDS = {'aura': 'Aura Hunt', 'biome': 'Biome Breakthrough', 'meditation': 'Medi
 QUESTS = (     # for the Quests to dismiss box: board titles, then their tasks
     'Player Hunt', 'Basic Hunt', 'Epic Hunt', 'Unique Hunt', 'Legendary Hunt', 'Mythic Hunt',
     'Windy Breakthrough', 'Snowy Breakthrough', 'Rainy Breakthrough', 'Sandstorm Breakthrough', 'Hell Breakthrough',
-    'Starfall Breakthrough', 'Corruption Breakthrough', 'Null Breakthrough', 'Finding a person', 'A symbol of luck',
+    'Starfall Breakthrough', 'Corruption Breakthrough', 'Null Breakthrough', 'Heaven Breakthrough', 'Finding a person',
+    'A symbol of luck',
     'Resonance of Wind', 'Resonance of Frost', 'Resonance of Sea', 'Resonance of Sand', 'Resonance of Flame',
     'Resonance of Star', 'Resonance of Darkness', 'Resonance of Corruption', 'Meditation I', 'Meditation II',
     'Delivery I', 'Delivery II', 'Delivery III', 'Delivery IV', 'Delivery V',
@@ -44,14 +45,14 @@ QUESTS = (     # for the Quests to dismiss box: board titles, then their tasks
 OPEN_S = 4.0
 
 
-MAX_ACTIVE = 3      # the game's limit on board quests
-BREAK_BIOMES = ('WINDY', 'RAINY', 'SNOWY', 'SAND STORM', 'HELL', 'STARFALL', 'CORRUPTION', 'NULL')
-RES_BIOMES = BREAK_BIOMES + ('HEAVEN',)     # Resonance quests' biomes (grail.BIOME_OF)
+MAX_ACTIVE = 3      # most board quests taken at once
+BREAK_BIOMES = ('WINDY', 'RAINY', 'SNOWY', 'SAND STORM', 'HELL', 'STARFALL', 'CORRUPTION', 'NULL', 'HEAVEN')
+RES_BIOMES = BREAK_BIOMES     # Resonance quests' biomes (grail.BIOME_OF)
 TITLE = (0.02, 0.04, 0.98, 0.15)
 last_done = {'claim': [], 'accept': [], 'dismiss': []}     # titles from the last visit, for the webhook
 CLAIM_SHOT = os.path.join(game.APP_DIR, 'claim_missed.png')
 last_shot = None    # PNG: the board after a claim, or the end of a Player Hunt
-last_hunt = {'servers': 0, 'progress': None, 'back': True}  # last Player Hunt: public servers joined, (kills, goal), home again
+last_hunt = {'servers': 0, 'progress': None, 'back': True}  # last Player Hunt: servers joined, (kills, goal), home again
 TASK_WORDS = ('give', 'roll', 'catch', 'kill', 'offer', 'collect', 'play the game', 'find and', 'fish', 'talk')
 OTHER = ('symbol', 'clover')
 NPCS = {'lime': 'Lime', 'stella': 'Stella', 'jake': 'Jake', 'mari': 'Mari'}
@@ -110,7 +111,7 @@ def skip_list(text):
 def listed(title, objects, skip):
     """A paper on the user's dismiss list: every word of one phrase is a whole word on it (e.g. 'Jake Warp Potion').
     Words under 3 letters are left out, except numerals (Delivery V is not Delivery IV); 5+ letters may be a near read."""
-    toks = lambda text: [game.fold(t) for t in re.split(r'[^A-Za-z0-9]+', text) if t]
+    toks = lambda text: [game.fold(t) for t in re.split(r'[^A-Za-z0-9|!]+', text) if t]     # | or ! is a read I
     seen, lines = toks(title + ' ' + objects), (toks(title), toks(objects))
     def run(ws):                        # a phrase with a numeral: word for word in the title or the task
         return any(line[i:i + len(ws)] == ws for line in lines for i in range(len(line)))
@@ -196,8 +197,7 @@ def _word(w):
 
 
 def clean(title):
-    """A read title with every word that is a known quest word's look-alike put right ('Ployer Hunt #1' ->
-    'Player Hunt #1'); marks read after a word are dropped, other words are left as read."""
+    """Put right the read words that look like known quest words ('Ployer Hunt #1' -> 'Player Hunt #1')."""
     return ' '.join(_word(w.rstrip('.,!?:;"')) or w for w in (title or '').split())
 
 
@@ -253,8 +253,7 @@ def menu_rows(halt):
     ticks = {r[2]: ticked(r[2]) for r in rows} if up(rows) else {}
     shown = up(rows)
     seen = {r[0] for r in rows}
-    # still open = its own rows still read, not just any 'quest' (at the board that word reads too); else a second
-    # click reopened it and left it up for the fish walk
+    # still open = its own rows still read (the board shows 'quest' too); else a second click reopens it
     still = lambda now: sum(r[0] in seen for r in now) >= max(1, len(seen) // 2)
     for _ in range(2):                                  # shut it, and make sure it is (a late open shows here too)
         if not shown or halt():
@@ -270,9 +269,11 @@ def menu_rows(halt):
 def menu(halt):
     """(taken, finished titles, open [(title, task line)]) for board quests, read off the Quests menu.
     None if it never read."""
+    global last_rows
     rows = menu_rows(halt)
     if rows is None:
         return None
+    last_rows = [r[0] for r in rows]
     titles = [t for t, _ in quests(rows) if kind(t[0]) is not None]     # the tutorial's own read None
     done = [r[0] for r in titles if r[3] or full(rows, r)]
     task = lambda r: next((s[0] for s in under(rows, r) if task_line(s[0])), '')
@@ -288,10 +289,8 @@ def fraction(text):
 
 
 def quests(rows):
-    """The menu split into quests, top to bottom: [(title row, the rows under it)]. Each one is its name, its task
-    line(s) and their progress bars, so a name is a line that is not a task, a task's wrapped end ('...to the Grail
-    of' / 'Resonance.') nor a bar; a line straight under a name with nothing else yet is its description or the
-    name's own wrap. Names MMacro doesn't know split quests the same way (their kind reads None)."""
+    """The menu split into quests: [(title row, the rows under it)]. Task lines (and their wrapped ends and bars)
+    go under the title above them. Names MMacro doesn't know split the same way (kind None)."""
     out, in_task = [], False
     for r in rows:
         if fraction(r[0]):
@@ -395,10 +394,10 @@ def _key(biome):
 
 
 def board(halt, picked, say, taken, finished, drop=(), look=False, dismiss=False, skip=(), biomes=()):
-    """Page the open board only as far as needed: claim the `finished` titles (from the Quests menu), dismiss the
-    taken `drop` ones (deliveries that didn't go through), then, while a slot is free, take picked papers and
-    dismiss unpicked ones (`dismiss` off: page past them, they stay on the board). `look`: page round once for lit Claims even with every slot taken (the menu may not
-    show a quest finished). Returns (claimed, accepted, dismissed, active)."""
+    """Page the open board only as far as needed: claim the `finished` titles, dismiss the taken `drop` ones
+    (deliveries that didn't go through), then, while a slot is free, take picked papers and dismiss unpicked ones
+    (`dismiss` off: page past them, they stay on the board). `look`: page round once for lit Claims even with every
+    slot taken (the menu may not show a quest finished). Returns (claimed, accepted, dismissed, active)."""
     claimed = accepted = dismissed = 0
     active, finished, drop, missed = taken, list(finished), list(drop), set()
     first = None                                        # first paper seen since the last change: back to it = done
@@ -442,14 +441,17 @@ def board(halt, picked, say, taken, finished, drop=(), look=False, dismiss=False
                 active -= 1
                 first = None
                 continue
-        elif has(buttons, 'accept') and active < MAX_ACTIVE:
+        elif has(buttons, 'accept') and active < MAX_ACTIVE and title not in missed:
             if k in picked and (k != 'biome' or breaks_in(title, biomes)) and (k != 'resonance' or res_wanted(title, objects)):
-                # only if the paper read is still the one shown: a paper sliding in late would take the Accept
-                # meant for the last one (an unpicked kind taken)
-                if same(title_text(panel(*TITLE)), title) and press(ACCEPT, title, say, 'accept'):
+                # only if the read paper is still the one shown: a late slide-in would take the Accept meant for the last
+                if not same(title_text(panel(*TITLE)), title):
+                    pass
+                elif press(ACCEPT, title, say, 'accept'):
                     accepted += 1
                     last_done['accept'].append(clean(title))
                     active += 1
+                else:
+                    missed.add(title)                   # the board refused it: not again this visit
             elif k is not None and dismiss:
                 if press(DISMISS, title, say, 'dismiss'):
                     dismissed += 1
@@ -497,9 +499,8 @@ def turn_once(secs, say):
 
 
 def squared(halt, fresh=False):
-    """Reset + Collection camera squaring, without the daily-rewards check that rides on the squaring
-    (it held the walk up ~15 s); that check waits for the next normal squaring. `fresh`: still on the spawn pad
-    (joined, no walk since): no reset."""
+    """Reset + Collection camera squaring, without the daily-rewards check (that waits for the next normal
+    squaring). `fresh`: still on the spawn pad (joined, no walk since): no reset."""
     later, game.after_align = game.after_align, None
     try:
         return (fresh or fishing.respawn(halt)) and game.align_camera(halt)
@@ -605,9 +606,9 @@ def talk(who, halt, say):
     return _failed(who, 'give', seen, say, 'given')     # talk ended, not ticked: the menu's tick can be missed
 
 
-def deliver(who, halt, vip, say):
+def deliver(who, halt, vip, say, abyssal=False):
     """Walk to `who`, talk and hand the item over. Leaves by resetting. talk()'s 'done' / 'given' / 'failed',
-    or False if the walk is unknown or was cut."""
+    or False if the walk is unknown or was cut. `abyssal`: Abyssal Hunter is on, the walk is 1.5x as fast."""
     route, turn = TO_NPC.get(who, (None, 0.0))
     if route is None:
         say('WARN delivery_skipped npc=%s reason=no_walk' % who)
@@ -617,9 +618,9 @@ def deliver(who, halt, vip, say):
     game.paced(0.5)
     if route == 'cauldron':
         import craftpath
-        events = [(t * (1.0 if vip else 1.25), how, key) for t, how, key in craftpath.STELLA]
+        events = craftpath.STELLA if vip else craftpath.slow(craftpath.STELLA)
     else:
-        events = legs(1.0 if vip else 1.25, *route)
+        events = legs(2 / 3 if abyssal else 1.0 if vip else 1.25, *route)
     if not fishing.walk(events, halt):
         return False
     game.paced(0.5)
@@ -692,11 +693,11 @@ def kills(p):
 
 
 def hunt_players(halt, aura, private, say, minutes=HUNT_MIN, news=lambda title, detail: None):
-    """Player Hunt: a public server, the given aura on, every skill key over and over while the camera sweeps
-    round. Stops once the Quests menu shows it finished (tick or full kills), or on a quest dot the menu can't
-    explain ('dot': the board is checked); every SERVER_MIN with no kill there it hops to another public server;
-    after `minutes` in all it gives up. Then back to the private server, unless stopped. `news` gets the start
-    and every stay or hop; last_hunt and last_shot hold the end.
+    """Player Hunt: a public server, the aura on, skill keys pressed over and over while the camera sweeps round.
+    Stops when the Quests menu shows it done, or on a quest dot the menu can't explain ('dot': the board is
+    checked). Every SERVER_MIN with no kill it hops to another public server; after `minutes` it gives up. Then
+    back to the private server, unless stopped. `news` gets the start and every stay or hop; last_hunt and
+    last_shot hold the end.
     Returns 'done', 'dot', 'timeout', 'stopped' or 'join_failed'."""
     global IN_PUBLIC, last_shot
     import equip
@@ -784,6 +785,7 @@ def hunt_players(halt, aura, private, say, minutes=HUNT_MIN, news=lambda title, 
     return why
 
 
+last_rows = []      # the Quests menu's last read lines
 owed = False        # a board look still owed: the board didn't open, or waited for a Grail offer
 WAITING = set()     # biomes the open Resonance quests can be offered in
 
@@ -803,7 +805,7 @@ def _waiting(open_, picked):
 def visit(halt, picked, vip, say, drop=(), look=False, dismiss=False, skip=(), biomes=(), fresh=False):
     """Walk to the board and work it. Returns (board()'s counts or None if it never opened, open quests
     [(title, task line)] read after). Stays put when nothing is finished or to drop and every slot is taken,
-    unless `look` (a quest dot, a hunt or delivery just ended: the menu can miss a finished quest).
+    unless `look` (a quest dot, or a hunt or delivery just ended: the menu can miss a finished quest).
     `biomes`: the Breakthrough papers taken (none = any). `fresh`: on the spawn pad, so the first walk skips its reset."""
     global last_shot, owed
     route = TO_BOARD if vip else TO_BOARD_FREE
@@ -816,6 +818,8 @@ def visit(halt, picked, vip, say, drop=(), look=False, dismiss=False, skip=(), b
     if read is not None:
         _waiting(open_, picked)
     say('quest_menu active=%d finished="%s" look=%s' % (taken, ', '.join(finished), look))
+    if read is not None and not taken:                  # what it saw, for reports of quests never done
+        say('DEBUG quest_menu_rows rows="%s"' % ' | '.join(last_rows)[:400])
     if not finished and not drop and not look and taken >= MAX_ACTIVE:
         return (0, 0, 0, taken), open_
     owed = True

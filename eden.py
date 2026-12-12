@@ -12,7 +12,7 @@ HERE = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
 POINTS = (('contract', 'Eden: Contract button'),)
 SHOWS = 0.75
 SIGNED = 0.8
-SAME = 0.98              # this similar to the last: not searched again
+SAME = 0.98              # screen like the last one: not searched again
 LOOK_EVERY_S = 3.0       # searches are costly; Eden lasts minutes
 SCALES = np.linspace(0.5, 1.5, 20)
 SETTLE_S = 25.0          # after Eden shows, before walking
@@ -20,7 +20,7 @@ TALK_S = 5.0             # after E, before the Contract button
 CONTRACT_S = 50.0        # max wait for the signed contract
 COOLDOWN_S = 60.0        # after Eden, before looking again
 RECORD_S = 60
-# Portable Crack spawn -> Eden, camera squared by Collection first
+# walk from the Portable Crack spawn to Eden (camera squared first)
 PATH = [(0, 'down', 's'), (0.17, 'up', 's'), (0.22, 'down', 's'), (0.22, 'down', 'd'), (2.57, 'up', 'd'),
         (4.37, 'up', 's'), (4.42, 'down', 'd'), (4.87, 'up', 'd'), (4.92, 'down', 'd'), (4.92, 'down', 'w'),
         (7.92, 'up', 'w'), (8.12, 'down', 'w'), (9.12, 'up', 'w'), (9.32, 'down', 'w'), (10.32, 'up', 'w'),
@@ -78,7 +78,7 @@ def signed(stop, timeout=CONTRACT_S):
 
 
 def tilt():
-    """Drag the camera down 250 px, same as when the path was recorded."""
+    """Drag the camera down 250 px."""
     game.glide(*game.client_box((0.5, 0.4, 0.5, 0.4))[:2])
     time.sleep(0.05)
     game.button('right', True)

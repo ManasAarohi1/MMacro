@@ -1,4 +1,4 @@
-"""Accounts page keys added after the first port: start spacing, spares, fresh starts, CPU priority, alt merchants."""
+"""Accounts page keys: start spacing, spares, fresh starts, CPU priority, alt merchants."""
 
 EXTRA = {
     'multi_stagger': dict(kind='int', lo=2, hi=300),

@@ -34,9 +34,9 @@ THIN = 20 / 405          # 20 px of a 405 px bar
 RUN_TOL = 20             # zone drifts ~15, fill is ~100 off
 LOST_S = 1.5             # bar colour gone: click slow
 NEXT_PX = 6
-FILL_MIN = 130           # fill >= ~166, empty bar = 40% of the world <= ~102; ponytail: a very bright world under HDR can pass it
+FILL_MIN = 130           # fill >= ~166, empty bar <= ~102. ponytail: a very bright HDR screen can pass it
 NO_BITE_S = 30.0
-FISH_BUTTON_S = 5.0         # after a catch the Fish button is back by then, else the failsafe (no 30 s wait)
+FISH_BUTTON_S = 3.0         # after a catch the Fish button is back by then, else the failsafe (no 30 s wait)
 REEL_MIN_S = 1.0
 BAR_SHOWS_S = 1.5
 GONE_LOOKS = 3          # misses in a row = reel over
@@ -742,16 +742,14 @@ def slot_has_fish():
 
 
 def sells_for():
-    """N from "Sells for N" (0 with nothing picked), or None unread. Only the number counts: the words follow the
-    game's language."""
+    """N from "Sells for N" (0 with nothing picked), or None unread. Only the number counts: the words change with the language."""
     nums = re.findall(r'\d[\d,.]*', _text(SELLS_FOR))
     return int(re.sub(r'\D', '', nums[-1])) if nums else None
 
 
 def to_sell(halt):
-    """Click the first slot and read the panel: True if a fish is there (sells for more than 0; price unread: unless the
-    panel shows the empty "..."). Empty is re-read until 3 tries and SHOW_S are both used up, as a click can be lost;
-    no set wait before a read (one can take seconds on a slow PC). None on Stop or a failed click."""
+    """Click the first slot and read the panel: True if a fish is there (sells for more than 0, or price unread and not
+    the empty "..."). Empty is re-read for 3 tries or SHOW_S, a click can be lost. None on Stop or a failed click."""
     end, go = time.perf_counter() + SHOW_S * game.LIMIT, 0
     while go < 3 or time.perf_counter() < end:
         catch_shut()
@@ -980,7 +978,7 @@ def _like(seen, want):
 
 
 def _points(area=FISH_POINTS):
-    """Fish points from the shop's top bar (or a price), or None. Only a number written the way the game writes it
+    """Fish points from the shop's top bar (or a price), or None. Only a number written the way the shop writes it
     counts: while the points count up the digits roll over each other ("342,4433", "3433,282")."""
     m = re.search(r'(\d[\d,.]*)([kmb]?)', _text(area))
     if m and not re.fullmatch(r'\d{1,3}(,\d{3})*|\d{1,3}(\.\d+)?', m.group(1)):
@@ -1174,7 +1172,7 @@ def buy(halt, item='Lucky Potion', amount=250, say=print):
             if halt() or not _tap(AMOUNT_BOX, 0.2):
                 return False
             game.type_term(str(int(n)))
-            press('enter')                                  # the game takes the amount on Enter
+            press('enter')                                  # the box takes the amount on Enter
             nap(0.3, halt)
             shown = _amount()[0]
             if most is not None and shown > most:           # "2501/1,000": the last digit is the misread /
@@ -1287,16 +1285,17 @@ class Fisher:
         self.since_sell = 0
         return True
 
-    def failsafe(self, what):
+    def failsafe(self, what, send=True):
         self.say('WARN failsafe msg="%s"' % what)
-        if self.report:
+        if self.report and send:
             self.report(what[:1].upper() + what[1:])
         catch_shut()                                          # a catch window over the shop hides its buttons
         if confirm_shown() and confirm_off(lambda: game.ABORT):  # and Sell Confirm blocks Close
             self.say('WARN left_open_closed what="Sell Confirm"')
         points.click('fishingShopCloseButton', 0.2)          # a leftover shop covers all
         for name, shut in (('Memory Match', memmatch.shut_board), ('Daily Rewards', game.shut_daily),
-                           ('NPC dialogue', lambda: points.leave_dialogue(skip=True))):
+                           ('NPC dialogue', lambda: points.leave_dialogue(skip=True)),
+                           ('NPC talk', lambda: points.skip_talk(self.say))):
             try:                                            # so do these, left up
                 if shut():
                     self.say('WARN left_open_closed what="%s"' % name)
@@ -1360,6 +1359,7 @@ class Fisher:
                 return False
             self.say('WARN flarg_no_dialogue attempt=%d/%d next=%s' % (
                 trip, SHOP_TRIPS, 'walk_again' if trip < SHOP_TRIPS else 'fish_without_selling'))
+            points.skip_talk(self.say)          # a talk left up eats E
             if trip == SHOP_TRIPS and selling:
                 self.since_sell = 0             # retry after the next batch, not every fish
         if not nap(0.2, halt) or not walk(self.spot_route, halt):
@@ -1439,7 +1439,7 @@ class Fisher:
         got = total or got
         why, left = last_buy.get('why'), last_buy.get('restock')
         wait = (left + 60 if left else 3600) if why in ('bought', 'sold_out') else \
-            NO_POINTS_S if why == 'no_points' else RETRY_S
+            NO_POINTS_S if why == 'no_points' or got is None else RETRY_S     # None: pressed, the shop said no
         self.shop_next[item] = time.monotonic() + wait
         self.say('shop_auto item="%s" got=%s why=%s next_s=%d' % (item, got, why or 'failed', wait))
         return True
@@ -1590,7 +1590,8 @@ class Fisher:
         self.say('no_bite_icon stage=%d idle=%d peak=%d needs=%d' % (self.stage, self.idle, peak, cutoff(self.idle)))
         first, again = (why, why + ' again') if why else ('no bite in %d s' % NO_BITE_S, 'still no bite')
         self.failsafe({1: first + ': casting again', 3: first + ': casting again', 2: again + ': walking back to the spot',
-                       0: again + ': a full bag looks like this - selling'}[self.stage])
+                       0: again + ': a full bag looks like this - selling'}[self.stage],
+                      send=not (why and self.stage in (1, 3)))      # a missed Fish button only recasts: log only
         fclick('fishingMinigameResultCloseButton', 0.1)
         if self.stage in (1, 3):
             if not nap(1.0, halt):

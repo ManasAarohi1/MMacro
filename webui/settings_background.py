@@ -22,6 +22,7 @@ EXTRA = {
     'bg_swap': dict(kind='bool', store='cfg', default=False, after=lambda app: app.bg_swap_changed()),
     'bg_size': dict(kind='choice', store='cfg', default=bgmode.SIZES[0], choices=lambda app: [(s, s) for s in bgmode.SIZES]),
     'bg_rdp': dict(kind='bool', store='cfg', default=False),
+    'bg_self': dict(kind='bool', store='cfg', default=False),
     'bg_rdp_user': dict(kind='choice', store='cfg', default=os.environ.get('USERNAME', ''), choices=_accounts('bg_rdp_user', True)),
     'bg_second_on': dict(kind='bool', store='cfg', default=False, after=lambda app: bgmode.take_back()),
     'bg_second_multi': dict(kind='bool', store='cfg', default=False, after=lambda app: bgmode.take_back()),

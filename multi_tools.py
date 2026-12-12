@@ -362,7 +362,7 @@ def _fix_line(line):
 
 
 def merchant_fix_on(path=HOSTS):
-    """True while Roblox on this PC can't download game files, so a merchant visit shows in every account's log."""
+    """True while the merchant fix line is in the hosts file, so a merchant visit shows in every account's log."""
     try:
         with open(path, 'rb') as f:
             return any(_fix_line(line) for line in f)

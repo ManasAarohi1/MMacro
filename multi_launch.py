@@ -1,7 +1,7 @@
 # Ported from M.J.JARAM (https://github.com/ManasAarohi1/M.J.JARAM) by Jirach1, Cresqnt and Manas.
 # Licensed under the GNU Affero General Public License v3.0: see LICENSES/AGPL-3.0.md and NOTICE.
 """Multi-account launch (from M.J.JARAM): close timer, pause, close all Roblox, orphan cleanup.
-Launch order, the join gate, spares hand-off, one per server and idle checks live in multi_accounts.keep()."""
+Launch order and checks live in multi_accounts.keep()."""
 import os
 import sys
 import time

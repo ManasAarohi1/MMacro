@@ -499,12 +499,10 @@ def kill(uid):
 
 def keep(accounts, link, halt, say=print, limit=4, stagger=None, spares=False, max_age_h=0, exempt=set,
          main_id=lambda: None):
-    """Thread body: keep every 'on' account in the server, main first then by priority, at most `limit` clients.
-    spares: running ones keep their place, one that will not start gives its place to the next, and a spare
-    taking over from a restarted alt joins that alt's own server.
-    max_age_h: a client open this many hours is started again (0 = never).
-    Launch, idle and server limits come from the Accounts page (config.json).
-    main_id(): the account the main Roblox is signed in to; never started as an alt (it would kick the main)."""
+    """Thread body: keep every 'on' account in a server, main first, at most `limit` clients.
+    spares: a running one keeps its place; one that won't start hands its place to the next, which joins that alt's server.
+    max_age_h: restart a client open this many hours (0 = never).
+    main_id(): the account the main Roblox is signed in to; never an alt (it would kick the main)."""
     failed, over, rest, hand, first = {}, set(), set(), [], True
     told = set()
     stagger = STAGGER_S if stagger is None else stagger

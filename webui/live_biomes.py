@@ -24,18 +24,32 @@ def _day(ts):
     return time.strftime('%Y-%m-%d', time.localtime(ts))
 
 
+def this_run(app):
+    """(summary, record not saved yet, running) of the run here, or of the Background one while it plays."""
+    m = mod(app)
+    cfg = m.game.load_settings()
+    if not app.running and not m.bgmode.WORKER and cfg.get('bg_on') is True:
+        s = m.bgmode.summary(cfg)
+        if s['running'] and s.get('stats'):
+            return s['stats'], s.get('pending'), True
+    if app.stats:
+        now = time.monotonic()
+        return app.stats.summary(now), app.stats.pending(now), bool(app.running)
+    return None, None, False
+
+
 def run_stats(app):
     st = mod(app).stats
-    now = time.monotonic()
     view = app.stats_view
     records = _cached(st.HISTORY, lambda: st.load(st.HISTORY))
+    live, pending, running = this_run(app)
     if view == 'Last run':
-        label = 'Last run' + (' (running)' if app.running and app.stats else '')
+        label = 'Last run' + (' (running)' if running else '')
         last = st.last_run(records)
-        d = app.stats.summary(now) if app.stats else st.total(last, 0, float('inf')) if last else None
+        d = live or (st.total(last, 0, float('inf')) if last else None)
     else:
         since, until = st.span(view, custom=app.stats_custom)
-        records = records + ([app.stats.pending(now)] if app.stats else [])
+        records = records + ([pending] if pending else [])
         label = view if view != 'Custom' else '%s to %s' % (_day(since), _day(until - 1))
         d = st.total(records, since, until)
     custom = app.stats_custom

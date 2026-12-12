@@ -28,8 +28,9 @@ function editor() {                       // add or change one webhook
   const url = input('Webhook link', { type: 'password', placeholder: 'https://discord.com/api/webhooks/...' });
   const who = h('div', { class: 'chips', role: 'group', 'aria-label': 'Accounts' });
   const table = h('div');
+  const sends = h('div');
   const form = h('form', { class: 'add', hidden: true, autocomplete: 'off' },
-    name, url, h('p', { class: 'hp', text: 'Accounts: none picked = every account' }), who,
+    name, url, sends, h('p', { class: 'hp', text: 'Accounts: none picked = every account' }), who,
     h('p', { class: 'hp', text: 'Biomes: Auto pings rare biomes and posts the rest. Ping uses the role id when given, else @everyone' }),
     table, buttons(h('button', { class: 'b2', type: 'button', text: 'Cancel', onclick: () => { form.hidden = true; } }),
       h('button', { class: 'b2 yes', type: 'submit', text: 'Save' })));
@@ -39,6 +40,7 @@ function editor() {                       // add or change one webhook
     const k = (S.settings.multi_hooks || [])[i] || {};
     name.value = k.name || '';
     url.value = k.url || '';
+    sends.replaceChildren(row('Send', 'Off sends nothing to this webhook', pick([[false, 'On'], [true, 'Off']], !!k.off, 'Send')));
     const mine = new Set(k.accounts || []);
     who.replaceChildren(...(S.live.hooks_accounts || []).map(n => h('button', { class: 'ch', type: 'button', text: n,
       'aria-pressed': String(mine.has(n)), onclick: e => e.target.setAttribute('aria-pressed',
@@ -55,7 +57,7 @@ function editor() {                       // add or change one webhook
   };
   form.addEventListener('submit', async e => {
     e.preventDefault();
-    const k = { name: name.value.trim(), url: url.value.trim(), modes: {}, roles: {},
+    const k = { name: name.value.trim(), url: url.value.trim(), modes: {}, roles: {}, off: sends.querySelector('.chips')._v,
       accounts: [...who.children].filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent) };
     for (const r of rows) {
       if (r.mode._v) k.modes[r.b] = r.mode._v;
@@ -71,7 +73,7 @@ function editor() {                       // add or change one webhook
 function hookRow(k, i) {
   const pings = Object.entries(k.modes || {}).filter(([, m]) => m === 'ping').map(([b]) => cap(b.toLowerCase()));
   const offs = Object.values(k.modes || {}).filter(m => m === 'off').length;
-  const facts = [(k.accounts || []).length ? `${k.accounts.length} account${k.accounts.length > 1 ? 's' : ''}` : 'Every account',
+  const facts = [k.off ? 'Off' : '', (k.accounts || []).length ? `${k.accounts.length} account${k.accounts.length > 1 ? 's' : ''}` : 'Every account',
     pings.length ? 'pings ' + pings.slice(0, 3).join(', ') + (pings.length > 3 ? ` and ${pings.length - 3} more` : '') : '',
     offs ? `${offs} off` : ''].filter(Boolean).join('   ');
   return h('div', { class: 'srv two' }, h('span', { class: 'name', text: k.name || 'Webhook ' + (i + 1) }),

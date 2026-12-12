@@ -8,7 +8,7 @@ MAX_NAME, MAX_PROFILES = 30, 30
 
 
 def _mine(key):
-    return key not in KEEP and not key.startswith(('multi_', 'bg_'))     # how Roblox is shown is not part of a profile
+    return key not in KEEP and not key.startswith(('multi_', 'bg_', 'bot_'))     # window and bot settings stay out
 
 
 def _all(app):

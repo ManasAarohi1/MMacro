@@ -146,7 +146,8 @@ Everything is in `%LOCALAPPDATA%\MMacro`:
 **Crafting** (at Stella's cauldron)
 
 - **Auto Heavenly Potion**: turns the recipe's Auto on once, then buys 250 Lucky Potions at Flarg after each
-  one is crafted. Needs Auto fishing.
+  one is crafted (needs Auto fishing). Turn **Buy Lucky Potions** off to use the ones already in your bag; then
+  Auto fishing isn't needed.
 - **Auto craft**: takes turns on your picked items. Turns each one's Auto on for its turn, adds everything
   and crafts.
   - **Items**: one turn each, in your order. Heavenly Potion, Godlike Potion, Potion of Bound, Warp Potion,
@@ -219,7 +220,8 @@ Everything is in `%LOCALAPPDATA%\MMacro`:
 
 ### Accounts (multi-account mode)
 
-Shown when Multi-account mode is on. Alts are other Roblox accounts on the same PC.
+Shown when Multi-account mode is on. Alts are other Roblox accounts on the same PC. Your main account is the one
+Roblox is signed in to on this PC: don't add it as an alt. If you do, MMacro skips it and says so.
 
 **Alts and servers**
 
@@ -271,6 +273,8 @@ Shown when Multi-account mode is on. Alts are other Roblox accounts on the same 
 **Roblox settings and Windows tools**
 
 - **Roblox settings**: Lock (read-only), saved profiles (Save as, Apply, Delete), and an editor for every value.
+- **FPS limit**: every Roblox opened after Start runs at most this many FPS (main and alts), and the walks are timed
+  to it. 0 for no limit, 10 at least; 20 or more catches best. Set back to 0 to put Roblox's own limit back.
 - **Roblox logs**: delete old logs every hour, or **Clean now**.
 - **Multi-instance** check and fix, **Sync clock** at start or now, **More windows** past about 15.
 
@@ -289,6 +293,9 @@ Shown when Multi-account mode is on. Alts are other Roblox accounts on the same 
 - **Auto SC + BR on alts**: uses a Strange Controller and a Biome Randomizer in each alt window while your
   main rests, with a "Not on these alts" list. Waits out the biomes you hold.
 - **Merchants from alt chat**: reads one alt window's chat for merchants arriving.
+- **Alts fish too**: while your main fishes, each alt in a server fishes and sells too. After Start every account
+  walks to the spot in turn, then all start fishing together; windows are looked at in turn and the one with a bite
+  is reeled. Tile the windows so none covers another, each at least 600 tall.
 
 **Actions**
 
@@ -304,7 +311,7 @@ Shown when Multi-account mode is on. Alts are other Roblox accounts on the same 
 
 ### Activity and credits
 
-- Who made MMacro and who tested it, with the Discord invite. Multi-account mode credits Jirach1 (M.J.JARAM).
+- Who made MMacro and who tested it, with the Discord invite. Multi-account mode credits Cresqnt and Jirach1 (M.J.JARAM).
 
 ## FAQ and troubleshooting
 

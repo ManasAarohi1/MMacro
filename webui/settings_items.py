@@ -8,7 +8,8 @@ _skip = {'key': None, 'v': []}
 
 
 def _skip_get(app):
-    """Re-read only when the settings file changes (this runs every poll)."""
+    """Re-read only when the settings file changes (this runs every poll). Names of pictures no longer shipped are
+    left out, or the page sends them back and every save is refused."""
     game = mod(app).game
     try:
         st = os.stat(game.CONFIG_FILE)
@@ -16,7 +17,8 @@ def _skip_get(app):
     except OSError:
         key = None
     if key != _skip['key']:
-        _skip['key'], _skip['v'] = key, sorted(game.load_settings().get('memory_skip') or [])
+        known = set(mod(app).memmatch.rewards())
+        _skip['key'], _skip['v'] = key, sorted(n for n in game.load_settings().get('memory_skip') or [] if n in known)
     return _skip['v']
 
 

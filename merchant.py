@@ -333,7 +333,7 @@ def open_shop(halt, say=print):
             return False
         if go > 1 and shop_up():                        # a late click opened it after all
             return True
-        if not points.dialogue_up():                    # green and red together: a glow fakes only one
+        if go == 1 or not points.dialogue_up():         # first E always: scenery can look like the choices
             game.down('e')
             time.sleep(0.1)
             game.up('e')
@@ -426,7 +426,7 @@ def lit(name):
 
 
 def answer_band():
-    """The shop's answer line and its green and red text pixels. The newest line sits in the middle of MESSAGE."""
+    """The answer line's green and red text pixels. The newest line sits mid-band."""
     rgb = game.grab(game.client_box(MESSAGE))
     c = rgb.astype(int)
     r, g, b = c[..., 0], c[..., 1], c[..., 2]

@@ -17,7 +17,7 @@ ADDRESSES = {'Mari': {'e19e08c3454fe2d8fac8d447434a7c16'},
 FILES = {'Mari': {'3322c570efc137a477a1e2f04bb39fe7'},
          'Jester': {'1fc3405b9963491cf03fd7b5f89b801b'},
          'Rin': {'25f70ebc3654f26af69047a7d941c859'}}
-OLD_FILES = {'741269bab3f96bb43876567e4cd50ac1', 'a8e0b2c3883e429349fa4130714abf8c'}   # blocked by older versions: only given back
+OLD_FILES = {'741269bab3f96bb43876567e4cd50ac1', 'a8e0b2c3883e429349fa4130714abf8c'}   # old block files: only given back
 
 
 LOCAL = os.environ.get('LOCALAPPDATA') or os.path.expanduser(r'~\AppData\Local')
@@ -225,8 +225,11 @@ class Tracker:
         files = {n: FILES.get(n, set()) for n in NAMES} if files is None else files
         read = reads({k for ks in files.values() for k in ks}, path) if path else {}
         came = set()
+        ahead = time.time() * 1000 + 60000      # stamped while the PC clock ran ahead: would hide every later visit
         with self.lock:
             for address, atime in rows:
+                if atime > ahead:
+                    continue
                 self.since = max(self.since, atime)
                 came.update(n for n, addresses in known.items() if address in addresses)
             for key, (atime, _) in read.items():
@@ -262,6 +265,10 @@ if __name__ == '__main__':
     row(b'1', idle, 3100)                               # old row used again
     assert t.poll({'Mari': {mari}}, {}) == ['Mari'] and t.poll({'Mari': {mari}}, {}) == []
     assert Tracker(db, now_ms=500).poll({'P': {image}}, {}) == ['P']     # any kind of asset counts
+    row(b'4', idle, int(time.time() * 1000) + 10 ** 10)                   # stamped ahead of the clock
+    assert t.poll({'Mari': {mari}}, {}) == []
+    row(b'3', mari, 4000)
+    assert t.poll({'Mari': {mari}}, {}) == ['Mari']
     con.close()
 
     # block: replace existing, add missing, see every visit
