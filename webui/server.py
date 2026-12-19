@@ -4,6 +4,7 @@ import gzip
 import importlib
 import json
 import os
+import pathlib
 import secrets
 import shutil
 import subprocess
@@ -122,7 +123,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _allowed(self):
-        """Only this server's own page: right Host (no DNS rebinding) and, for /api, the token."""
+        """Only this server's own page: right Host (no DNS rebinding) and origin."""
         host = '127.0.0.1:%d' % self.server.server_port
         if self.headers.get('Host') != host:
             return False
@@ -146,8 +147,6 @@ class Handler(BaseHTTPRequestHandler):
             self.server.said = (self.server.said + ' | ' + said)[-600:]
             return self._send(204, b'')
         if url.path in ('/', '/index.html'):
-            if not self._token_ok(urllib.parse.parse_qs(url.query).get('t', [''])[0]):
-                return self._send(403, {'error': 'forbidden'})
             rel = 'index.html'
         else:
             rel = urllib.parse.unquote(url.path)[1:]
@@ -166,6 +165,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.server.begun += 1
+        if self._allowed() and self.path == '/api/claim':      # the page trades its one-time code for the token
+            code = self.headers.get('X-Code', '')
+            if code and code in self.server.codes and time.monotonic() - self.server.codes[code] < CODE_S:
+                self.server.codes.clear()
+                return self._send(200, {'token': self.server.token})
+            return self._send(403, {'error': 'forbidden'})
         if not self._allowed() or not self._token_ok(self.headers.get('X-Token')):     # before the body is read
             return self._send(403, {'error': 'forbidden'})
         try:
@@ -218,23 +223,51 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {'error': 'not found'})
 
 
+CODE_S = 60
+
+
+def link(srv):
+    """Page url with a code good for one claim within a minute; a new link voids the last. Other accounts can read a
+    process's command line, so neither this nor the token goes there (see handoff)."""
+    code = secrets.token_urlsafe(24)
+    srv.codes = {code: time.monotonic()}
+    return 'http://127.0.0.1:%d/?c=%s' % (srv.server_port, code)
+
+
+def handoff(srv):
+    """A file only this account can read that sends the browser on to a new link: its path is all a command line shows."""
+    path = os.path.join(plat.data_dir(), 'open.html')
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path + '.tmp', os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+        os.chmod(path + '.tmp', 0o600)
+        f.write('<meta http-equiv="refresh" content="0;url=%s">' % link(srv))
+    os.replace(path + '.tmp', path)
+    return pathlib.Path(path).as_uri()
+
+
 def serve(app):
-    """Start the server in a thread; returns (server, page url with the token)."""
+    """Start the server in a thread; returns (server, page url)."""
     srv = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     srv.daemon_threads = True
     srv.app, srv.token, srv.ready = app, secrets.token_urlsafe(24), threading.Event()
     srv.said, srv.begun = '', 0          # what the page reported; requests that arrived (more than answered = one hangs)
     srv.seen = (0, '')                  # requests answered, and the last one: says how far a page that never loads got
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    return srv, 'http://127.0.0.1:%d/?t=%s' % (srv.server_port, srv.token)
+    return srv, link(srv)
 
 
-def window_command(url):
-    """pywebview owns its process's main thread, and tk owns ours: the window is its own process."""
+def window_command():
+    """pywebview owns its process's main thread, and tk owns ours: the window is its own process. Its link and the
+    token go in its environment (window_env), which other accounts cannot read."""
     if getattr(sys, 'frozen', False):
-        return [sys.executable, '--webui-window', url, str(os.getpid())]
+        return [sys.executable, '--webui-window', 'env', str(os.getpid())]
     exe = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')
-    return [exe if os.path.isfile(exe) else sys.executable, '-m', 'webui.window', url, str(os.getpid())]
+    return [exe if os.path.isfile(exe) else sys.executable, '-m', 'webui.window', 'env', str(os.getpid())]
+
+
+def window_env(srv, **more):
+    return dict(os.environ, MMACRO_URL=link(srv), MMACRO_TOKEN=srv.token, **more)
 
 
 def browser_command(url):
@@ -259,20 +292,23 @@ def flatpak_browser(url):
     return None
 
 
-def other_ways(url):
-    """Off Windows: more ways to show the page, tried in turn when the web window does not load it."""
+def other_ways(srv):
+    """Off Windows: more ways to show the page, tried in turn when the web window does not load it. Each gets a new link."""
     if plat.WIN:
         return
     if plat.LINUX:      # the other kind of window, drawn without the graphics card
-        yield 'qt', window_command(url), dict(os.environ, MMACRO_WEBUI_GUI='qt', QTWEBENGINE_CHROMIUM_FLAGS='--no-proxy-server --disable-gpu')
-    cmd = browser_command(url)
+        yield 'qt', window_command(), window_env(srv, MMACRO_WEBUI_GUI='qt',
+                                                 QTWEBENGINE_CHROMIUM_FLAGS='--no-proxy-server --disable-gpu')
+    cmd = browser_command(handoff(srv))
     if cmd:
         yield 'browser', cmd, None
-    cmd = flatpak_browser(url)
+    cmd = flatpak_browser(link(srv))      # ponytail: a Flatpak browser may not see MMacro's folder, so the link goes
+                                          # on its command line: one use, one minute
     if cmd:
         yield 'flatpak browser', cmd, None
     # Whatever browser is the default, from the package manager or a Flatpak. Python's own opener knows xdg-open,
     # gio and the usual browser names, so it also works on a desktop without xdg-open.
+    url = handoff(srv)
     yield 'default browser', [sys.executable, '-m', 'webbrowser', url] if plat.LINUX else ['/usr/bin/open', url], None
 
 
@@ -294,18 +330,18 @@ def launch(app):
     """Web UI in its own window, tk window hidden. Falls back to the tk window if the web one can't open."""
     m = settings.mod(app)
     try:
-        srv, url = serve(app)
+        srv, _ = serve(app)
         if getattr(sys, 'frozen', False):
             unblock(getattr(sys, '_MEIPASS', os.path.dirname(sys.executable)))
         err = tempfile.TemporaryFile()
-        proc = subprocess.Popen(window_command(url), cwd=os.path.dirname(HERE),
+        proc = subprocess.Popen(window_command(), cwd=os.path.dirname(HERE), env=window_env(srv),
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
                                 creationflags=0x08000000 if plat.WIN else 0)       # no console window
     except Exception as e:
         m.note('webui', 'WARN webui_off reason="%s: %s" ui=tk' % (type(e).__name__, e))
         return None
     app.root.withdraw()
-    app.webui, srv.proc, srv.url = srv, proc, url
+    app.webui, srv.proc = srv, proc
     dialogs.install(app)                # tk boxes would open hidden and hold the app
     m.note('webui', 'webui_started port=%d pid=%d' % (srv.server_port, proc.pid))
     threading.Thread(target=_watch, args=(app, srv, proc, err), daemon=True).start()
@@ -336,7 +372,7 @@ def _tail(err):
 def _watch(app, srv, proc, err):
     m = settings.mod(app)
     end = time.monotonic() + READY_S
-    ways, way = other_ways(srv.url), 'window'
+    ways, way = other_ways(srv), 'window'
     while not srv.ready.wait(0.25):
         gone = proc.poll() is not None and way not in HANDED
         if gone or time.monotonic() > end:
@@ -377,8 +413,8 @@ def _watch(app, srv, proc, err):
     if way != 'window':
         m.note('webui', 'webui_shown ui=%s' % way.replace(' ', '_'))
     if way in HANDED:
-        print('MMacro is open in your web browser: %s\nIf you close that tab, open the link again. '
-              'To quit MMacro, close this terminal window.' % srv.url, flush=True)
+        print('MMacro is open in your web browser. If you close that tab, open http://127.0.0.1:%d/ again in the '
+              'same browser. To quit MMacro, close this terminal window.' % srv.server_port, flush=True)
         return
     code = proc.wait()
     m.note('webui', 'webui_window_closed code=%s detail="%s"' % (code, _tail(err) if code else ''))

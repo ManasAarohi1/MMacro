@@ -71,6 +71,18 @@ def _has(tool, flag):
         return []
 
 
+def key_file(where, n):
+    """A new key for display n, in a file only this user can read. A display started without one lets every user of
+    this PC watch it and press keys in it."""
+    path = os.path.join(where, 'xauth')
+    part = lambda b: len(b).to_bytes(2, 'big') + b
+    key, num = os.urandom(16), str(n).encode()
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'wb') as f:
+        for family, host in ((256, os.uname().nodename.encode()), (65535, b'')):    # this PC by name, and by any name
+            f.write(family.to_bytes(2, 'big') + part(host) + part(num) + part(b'MIT-MAGIC-COOKIE-1') + part(key))
+    return path
+
+
 def spawn(cmd, env):
     p = subprocess.Popen(cmd, env=env, start_new_session=True, close_fds=True,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -93,14 +105,16 @@ def start(where, size, inner, kind=None, wait_s=15):
     else:
         n = free_display()
         disp = ':%d' % n
+        os.makedirs(where, exist_ok=True)
+        key = key_file(where, n)
         cmd = {'Xephyr': ['Xephyr', disp, '-screen', size, '-no-host-grab', '-br', '-title', 'MMacro Roblox'],
                'Xwayland': ['Xwayland', disp, '-geometry', size] + _has('Xwayland', '-decorate'),
                'Xvfb': ['Xvfb', disp, '-screen', '0', size + 'x24']}[kind]
-        pids = [spawn(cmd, env)]
+        pids = [spawn(cmd + ['-auth', key], env)]
         end = time.time() + wait_s
         while not os.path.exists('/tmp/.X11-unix/X%d' % n) and running(pids[0]) and time.time() < end:
             time.sleep(0.1)
-        env = dict(env, DISPLAY=disp)
+        env = dict(env, DISPLAY=disp, XAUTHORITY=key)
         env.pop('WAYLAND_DISPLAY', None)     # draw in the nested display, not on the desktop
         if os.path.exists('/tmp/.X11-unix/X%d' % n) and running(pids[0]):
             pids += [spawn(c, env) for c in inner]

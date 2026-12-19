@@ -18,10 +18,9 @@ BG = '#141415'
 
 def _post(url, body):
     u = urllib.parse.urlsplit(url)
-    token = urllib.parse.parse_qs(u.query)['t'][0]
     req = urllib.request.Request('%s://%s/api/do' % (u.scheme, u.netloc), json.dumps(body).encode(),
-                                 {'Content-Type': 'application/json', 'X-Token': token})
-    with urllib.request.urlopen(req, timeout=5) as r:
+                                 {'Content-Type': 'application/json', 'X-Token': os.environ.get('MMACRO_TOKEN', '')})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=5) as r:     # never by a proxy
         return json.load(r)
 
 
@@ -68,6 +67,7 @@ def _when_app_dies(pid, window):
 
 
 def main(url, pid):
+    url = os.environ.get('MMACRO_URL', '') if url == 'env' else url
     if plat.LINUX:                     # Qt window: without its X11 parts it can still open on a Wayland desktop
         os.environ.setdefault('QT_QPA_PLATFORM', 'xcb;wayland')
         for name in ('QT_PLUGIN_PATH', 'QML2_IMPORT_PATH'):     # a KDE desktop's own Qt parts do not fit the Qt MMacro brings

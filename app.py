@@ -48,6 +48,8 @@ _trust_certifi()
 try:                                                    # reason survives a crash before logs.txt
     _crash_dir = plat.data_dir()
     os.makedirs(_crash_dir, exist_ok=True)
+    if not plat.WIN:
+        os.chmod(_crash_dir, 0o700)                     # settings hold links and keys: this user only
     _crash_file = open(os.path.join(_crash_dir, 'crash.txt'), 'a', encoding='utf-8')
     faulthandler.enable(_crash_file)
     _first_hook = sys.excepthook

@@ -63,10 +63,9 @@ def _dpapi(data, enc):
 def _keyring(key, secret=None):
     """macOS Keychain or libsecret: keeps `secret` under key, or reads it back. None when it can't."""
     if plat.MAC:
-        # ponytail: the sign-in is on security's command line for a moment, it takes it no other way
-        cmd = ['security', 'find-generic-password', '-s', 'MMacro', '-a', key, '-w'] if secret is None else \
-              ['security', 'add-generic-password', '-U', '-s', 'MMacro', '-a', key, '-w', secret]
-        secret = None
+        if secret is not None:      # `security` takes a sign-in only on its command line, which other accounts can read
+            return None             # so new ones go in the file below; ones kept before are still read
+        cmd = ['security', 'find-generic-password', '-s', 'MMacro', '-a', key, '-w']
     elif shutil.which('secret-tool'):
         cmd = ['secret-tool', 'lookup', 'app', 'MMacro', 'id', key] if secret is None else \
               ['secret-tool', 'store', '--label=MMacro sign-in', 'app', 'MMacro', 'id', key]

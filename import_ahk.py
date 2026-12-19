@@ -59,10 +59,11 @@ PATH_KEYS = ("walk_to_fish", "walk_to_fish_steps", "walk_to_sell_fish", "walk_to
              "sell_paths", "sell_from_spot", "continuous_path")
 
 # Whole-line markers only: a plain comment like "; shop to fish location" is not one.
-_SELL_MARK = re.compile(r"^\s*;+\s*=*\s*sell\s*=*\s*$", re.IGNORECASE)
-_FISH_MARK = re.compile(r"^\s*;+\s*=*\s*fish\s*=*\s*$", re.IGNORECASE)
-_SHOP_MARK = re.compile(r"^\s*;+\s*=*\s*shop\s*=*\s*$", re.IGNORECASE)
-_PATH_MARK = re.compile(r"^\s*;+\s*=*\s*path\b[:\s=]*(.*?)\s*=*\s*$", re.IGNORECASE)
+# One run of spaces and = at a time: a pattern with several in a row takes minutes on a long made-up line.
+_SELL_MARK = re.compile(r"^\s*;+[\s=]*sell[\s=]*$", re.IGNORECASE)
+_FISH_MARK = re.compile(r"^\s*;+[\s=]*fish[\s=]*$", re.IGNORECASE)
+_SHOP_MARK = re.compile(r"^\s*;+[\s=]*shop[\s=]*$", re.IGNORECASE)
+_PATH_MARK = re.compile(r"^\s*;+[\s=]*path\b[:\s=]*(.*)$", re.IGNORECASE)
 
 
 def _sections(text: str) -> list[tuple[str, list[str]]]:
@@ -73,7 +74,7 @@ def _sections(text: str) -> list[tuple[str, list[str]]]:
     for line in text.splitlines():
         pm = _PATH_MARK.match(line)
         if pm:
-            sections.append((pm.group(1).strip(), []))
+            sections.append((pm.group(1).rstrip("= \t"), []))
             continue
         if (line.strip().startswith(";") and not _SELL_MARK.match(line)
                 and not _FISH_MARK.match(line) and not _SHOP_MARK.match(line)):

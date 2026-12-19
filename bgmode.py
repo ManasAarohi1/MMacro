@@ -31,6 +31,7 @@ LOCAL = plat.data_dir()
 ROOT = (os.path.join(os.environ.get('ProgramData') or r'C:\ProgramData', 'MMacro', 'background') if plat.WIN
         else '/Users/Shared/MMacro/background' if plat.MAC else os.path.join(LOCAL, 'background'))
 SNAPSHOT = os.path.join(LOCAL, 'background_settings.json')   # same account only: may hold a webhook link
+BUILD = os.path.join(LOCAL, 'background_build.json')         # same account only: the MMacro a worker hands over to
 DEFAULTS = {'bg_on': False, 'bg_swap': False, 'bg_ready': None, 'bg_refused': None, 'bg_size': SIZES[0], 'bg_rdp': False, 'bg_rdp_user': os.environ.get('USERNAME', ''), 'bg_second_on': False, 'bg_second_multi': False, 'bg_per_window': 4, 'bg_second': '',
             'bg_pw': '', 'bg_second_pw': '', 'bg_self': False}
 WORKER = False                               # True in the headless copy inside the background session
@@ -89,7 +90,11 @@ def ask(where):
 def write(path, d):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = '%s.%d.%d.tmp' % (path, os.getpid(), threading.get_ident())     # two starts at once don't share a tmp file
-    with open(tmp, 'w', encoding='utf-8') as f:
+    try:
+        os.remove(tmp)                      # left by a crash, or a link another account put there
+    except OSError:
+        pass
+    with open(tmp, 'x', encoding='utf-8') as f:     # new file only: never writes through a link
         json.dump(d, f)
     for i in range(10):
         try:
@@ -375,6 +380,11 @@ def mine_folder(path):
     """Was that file or folder made by this account or an admin? Any account may create things under ProgramData."""
     if not plat.WIN:
         return True
+    try:
+        if os.lstat(path).st_file_attributes & 0x400:      # a link: Windows would answer for the folder it leads to
+            return False
+    except (OSError, AttributeError):
+        pass
     who = owner_sid(path)
     if who is None:
         return not os.path.lexists(path) and hasattr(ctypes, 'WinDLL')     # nothing there yet: this account makes it
@@ -382,14 +392,14 @@ def mine_folder(path):
 
 
 def lock_folder(cfg):
-    """This account's folder: only it, admins and the account picked for the second window may write there, and
-    what any other account left in it is removed. Raises OSError if Windows refuses."""
+    """This account's folder: only it, admins and the account picked for the second window may open it, and what
+    any other account left in it is removed. Raises OSError if Windows refuses."""
     path = folder()
     os.makedirs(path, exist_ok=True)
     second = [name_sid(t[4:]) for t in targets(cfg) if t.startswith('rdp:') and not is_me(t[4:])]
-    sddl = 'D:P(A;OICI;FA;;;%s)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FR;;;BU)(A;OIIO;FA;;;CO)' % my_sid()
-    sddl += ''.join('(A;;0x100002;;;%s)' % s for s in second if s)      # that account's MMacro may add its status file,
-                                                                        # not change ours
+    sddl = 'D:P(A;OICI;FA;;;%s)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OIIO;FA;;;CO)' % my_sid()
+    # that account's MMacro may read what is wanted and add its status file, not change ours
+    sddl += ''.join('(A;OICI;FR;;;%s)(A;;0x100002;;;%s)' % (s, s) for s in second if s)
     a, k = ctypes.WinDLL('advapi32'), ctypes.WinDLL('kernel32')
     sd, dacl, has, dflt = ctypes.c_void_p(), ctypes.c_void_p(), wintypes.BOOL(), wintypes.BOOL()
     if not a.ConvertStringSecurityDescriptorToSecurityDescriptorW(ctypes.c_wchar_p(sddl), 1, ctypes.byref(sd), None):
@@ -1026,6 +1036,7 @@ def open_windows(cfg):
     if not mine_folder(folder()):
         raise OSError('another Windows account made %s. Delete that folder and press Start again' % folder())
     lock_folder(cfg)
+    write(BUILD, {'build': build_id()})
     path = os.path.join(folder(), 'want.json')
     old = read(path)                                                # same MMacro asking again (Show windows)
     at = old['at'] if old.get('pid') == os.getpid() and old.get('at') else time.time()   # keep the older Start time
@@ -1642,7 +1653,7 @@ class Worker:
         """Start came from another MMacro (updated, or the exe after the source): this window starts that one, which
         takes the Start over, and quits. Roblox stays open. True if it is handing over."""
         want = ask(self.where) or {}
-        new = want.get('build')
+        new = (read(BUILD) if plat.WIN else want).get('build')     # never a command from the folder other accounts reach
         if plat.MAC or not self.same or not new or new == self.build or os.environ.get('MMACRO_HANDOVER') == str(want.get('at')):
             return False
         self.m.note('background', 'worker_handover to="%s"' % new[0][0])

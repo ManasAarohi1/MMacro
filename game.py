@@ -1305,14 +1305,19 @@ def tidy_link(text):
     return re.sub(r'(code=[a-fA-F0-9]{32})[^&#\s]+', r'\1', text, flags=re.I)
 
 
+def web_link(text):
+    """The first web address in the text. It ends at a backslash or quote: a browser reads those another way."""
+    m = re.search(r'https?://[^\s\\"]+', text or '')
+    return m.group(0) if m else ''
+
+
 def deeplink(text):
     """roblox:// link for a game or private server URL, or None. A private link never falls back to public."""
-    m = re.search(r'https?://\S+', text or '')
-    if not m:
+    try:
+        parts = urlsplit(web_link(text))
+    except ValueError:
         return None
-    parts = urlsplit(m.group(0))
-    host = (parts.hostname or '').lower()
-    if host != 'roblox.com' and not host.endswith('.roblox.com'):
+    if not re.fullmatch(r'([a-z0-9-]+\.)*roblox\.com', (parts.hostname or '').lower()):
         return None
     query = {k.lower(): v[0] for k, v in parse_qs(parts.query).items()}
     path = [seg for seg in parts.path.split('/') if seg]
@@ -1785,7 +1790,7 @@ def player_command(scheme):
             found += glob.glob(os.path.join(glob.escape(d), 'Roblox', 'Versions', '*', 'RobloxPlayerBeta.exe'))
     if not found:                                       # installed somewhere else: a running one says where
         for p in psutil.process_iter(['name', 'exe']):
-            if (p.info['name'] or '').lower() == 'robloxplayerbeta.exe' and p.info['exe']:
+            if (p.info['name'] or '').lower() == 'robloxplayerbeta.exe' and p.info['exe'] and mine(p.pid):
                 found.append(p.info['exe'])
     try:
         return '"%s" %%1' % max(found, key=os.path.getmtime) if found else None
@@ -1817,7 +1822,7 @@ def rejoin(link, say=lambda m: None, stop=lambda: False, log_dir=None, browser=F
         return False
     import bgmode
     if browser and not bgmode.WORKER:           # no one can press Open Roblox in there
-        target = link.strip()
+        target = web_link(link)                 # the address that was checked, never the text around it
     log_dir = log_dir or LOG_DIR
     if frozen:
         say('close_roblox reason="%s"' % (frozen if isinstance(frozen, str) else 'frozen or last try failed'))

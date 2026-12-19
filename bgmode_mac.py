@@ -3,10 +3,13 @@ Roblox and a headless MMacro run in a second account of this Mac, shown in a Scr
 and keyboard stay free. Screen Sharing will not connect to its own Mac, so MMacro goes through a local port. The second
 account's password is typed into Apple's sign-in window; MMacro never sees it. install_worker() writes a LaunchAgent
 once, and the user runs it while signed in to that account."""
+import errno
 import getpass
 import os
 import plistlib
+import pwd
 import socket
+import stat
 import subprocess
 import threading
 import time
@@ -21,17 +24,37 @@ RELAY = None
 README = 'port/README_mac_background.md'
 
 
+def hold6(port):
+    """Takes the port on ::1 too, answering nothing there. "localhost" can mean that address, and another account's
+    program waiting on it would get the sign-in meant for Screen Sharing. None where there is no IPv6."""
+    try:
+        s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+    except OSError:
+        return None
+    try:
+        s.bind(('::1', port))
+    except OSError as e:
+        s.close()
+        if e.errno == errno.EADDRINUSE:
+            raise
+        return None
+    return s
+
+
 class Relay:
     """Passes every connection on 127.0.0.1:port on to Screen Sharing on this Mac."""
 
     def __init__(self, to=VNC, ports=range(5901, 5911)):
-        self.to, self.socks, self.first, self.closed, self.server = to, set(), 0, False, None
+        self.to, self.socks, self.first, self.closed, self.server, self.held = to, set(), 0, False, None, None
         for p in ports:
             try:
                 self.server = socket.create_server(('127.0.0.1', p))
+                self.held = hold6(self.server.getsockname()[1])
                 break
             except OSError:
-                pass
+                if self.server:
+                    self.server.close()
+                    self.server = None
         if not self.server:
             raise OSError('no free port for the Screen Sharing window')
         self.server.settimeout(0.5)          # so stop() ends accept()
@@ -59,6 +82,8 @@ class Relay:
             for src, dst in ((a, b), (b, a)):
                 threading.Thread(target=self.pump, args=(src, dst), daemon=True).start()
         self.server.close()
+        if self.held:
+            self.held.close()
 
     def pump(self, src, dst):
         try:
@@ -132,16 +157,67 @@ NO_WORKER = ('MMacro is not running in the second account. Sign in in the Screen
              'Accessibility and Screen Recording there; if that is done, do the one-time setup again (%s).' % README)
 
 
-def share(where):
-    """The folder both accounts read and write."""
-    # ponytail: any account here can add files (not replace ours), so any can start or stop the macro. No secrets here:
-    # settings and webhook links stay in each account's own folder.
-    for d in (os.path.dirname(bgmode.ROOT), bgmode.ROOT, where):
-        os.makedirs(d, exist_ok=True)
+ACL = ('list,add_file,search,add_subdirectory,delete_child,read,write,append,delete,readattr,writeattr,readextattr,'
+       'writeextattr,readsecurity,file_inherit,directory_inherit')
+
+
+def uid(name):
+    try:
+        return pwd.getpwnam(name).pw_uid
+    except (KeyError, TypeError):
+        return None
+
+
+def main_account():
+    """The account that owns the MMacro folder. It can already change the code the second account runs, so it is the
+    one the second account takes orders from."""
+    return os.stat(os.path.dirname(os.path.abspath(bgmode.__file__))).st_uid
+
+
+def safe(where, other):
+    """That folder is only this account's and the other's: a real folder, owned by one of the two, open to no one else,
+    in folders no third account can swap it out of (owned by the system or the two, sticky where all may write)."""
+    ok = (os.getuid(), uid(other))
+    try:
+        st = os.lstat(where)
+        for d in (os.path.dirname(where), os.path.dirname(os.path.dirname(where))):
+            up = os.lstat(d)
+            if not stat.S_ISDIR(up.st_mode) or up.st_uid not in ok + (0,) or (up.st_mode & 0o002 and not up.st_mode & stat.S_ISVTX):
+                return False
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and st.st_uid in ok and not st.st_mode & 0o077
+
+
+def _acl(where, other):
+    try:
+        subprocess.run(['chmod', '-N', where], capture_output=True, timeout=20)
+        ok = subprocess.run(['chmod', '+a', 'user:%s allow %s' % (other, ACL), where], capture_output=True, timeout=20)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise OSError('could not let the account %s into %s: %s' % (other, where, e))
+    if ok.returncode:
+        raise OSError('could not let the account %s into %s' % (other, where))
+
+
+def share(where, other):
+    """The folder the two accounts talk through: only this account and `other` can open it. Its parents are open to
+    all, with the sticky bit, so each account can make it but none can move another's."""
+    for d in (os.path.dirname(bgmode.ROOT), bgmode.ROOT):
         try:
-            os.chmod(d, 0o1777)
-        except OSError:                      # the other account made it
+            if not os.path.lexists(d):       # only a folder made here: one already there may hold someone's own files
+                os.makedirs(d)
+                os.chmod(d, 0o1777)
+        except OSError:
             pass
+    try:
+        os.mkdir(where, 0o700)
+    except FileExistsError:
+        pass
+    if os.lstat(where).st_uid == os.getuid():
+        os.chmod(where, 0o700)
+        _acl(where, other)
+    if not safe(where, other):
+        raise OSError('%s, or a folder above it, was made by another account of this Mac. Delete it, then try again.' % where)
 
 
 def agent_path():
@@ -165,7 +241,11 @@ def _launchctl(*args):
 
 def install_worker():
     """Run once while signed in to the second account. Returns the file written."""
-    share(bgmode.folder())
+    main = main_account()
+    if main == os.getuid():
+        raise OSError('The MMacro folder belongs to this account. Put it where both accounts can open it, made by '
+                      'your main account (see %s), and run this again.' % README)
+    share(bgmode.folder(), pwd.getpwuid(main).pw_name)
     path = agent_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'wb') as f:
@@ -202,7 +282,7 @@ def open_windows(cfg, where):
     bad = problems(cfg)
     if bad:
         raise OSError(bad[0])
-    share(where)
+    share(where, bgmode.rdp_user(cfg))
     old = bgmode.read(os.path.join(where, 'want.json'))
     at = old['at'] if old.get('pid') == os.getpid() and old.get('at') else time.time()
     bgmode.write(os.path.join(where, 'want.json'),
@@ -211,7 +291,7 @@ def open_windows(cfg, where):
                   'account': bgmode.rdp_user(cfg)})
     RELAY = RELAY or Relay()
     subprocess.Popen(['open', '-a', 'Screen Sharing'] if RELAY.socks else
-                     ['open', 'vnc://%s@localhost:%d' % (quote(bgmode.rdp_user(cfg)), RELAY.port)],
+                     ['open', 'vnc://%s@localhost:%d' % (quote(bgmode.rdp_user(cfg), safe=''), RELAY.port)],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -230,7 +310,12 @@ def stop():
 
 def find_target():
     """(target, shared folder) when the main account pressed Start for this account, else None."""
-    where = bgmode.folder()
-    want = bgmode.read(os.path.join(where, 'want.json'))
+    where, main = bgmode.folder(), main_account()
+    path = os.path.join(where, 'want.json')
+    try:
+        mine = safe(where, pwd.getpwuid(main).pw_name) and os.lstat(path).st_uid == main and not os.path.islink(path)
+    except (OSError, KeyError):
+        mine = False
+    want = bgmode.read(path) if mine else {}
     ok = TARGET in want.get('targets', []) and want.get('account') == getpass.getuser() and bgmode.outer_alive(want)
     return (TARGET, where) if ok else None

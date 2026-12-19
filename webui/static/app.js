@@ -1,7 +1,15 @@
 // MMacro web UI shell: nav, state polling, control builders bound to settings keys, motion helpers.
 // Pages live in pages/<key>.js and export default { render(el, head), tick(S) }. See ../SPEC.md.
 
-const TOKEN = new URLSearchParams(location.search).get('t') || '';
+const TOKEN = await (async () => {      // the link's one-time code is traded for the token, kept for reloads
+  const code = new URLSearchParams(location.search).get('c');
+  if (code) {
+    history.replaceState(null, '', location.pathname + location.hash);
+    const r = await fetch('/api/claim', { method: 'POST', headers: { 'X-Code': code } }).catch(() => null);
+    if (r?.ok) localStorage.setItem('t', (await r.json()).token);
+  }
+  return localStorage.getItem('t') || '';
+})();
 window.say?.('script started');
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 export const EASE = 'cubic-bezier(.22, 1, .36, 1)';

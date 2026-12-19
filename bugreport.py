@@ -17,8 +17,9 @@ FOLDER = os.path.join(game.APP_DIR, 'bug reports')
 LOG_TAIL = 2 << 20                  # last 2 MB of each log
 SMALL = 4 << 10                     # some networks cut the link after ~16 KB, so the retry stays well under
 HIDDEN = '(hidden)'
-SECRET_KEY = re.compile(r'pw|pass|pin|webhook|hook|server|link|url|cookie|token|secret|ping|user|account|^bg_second$', re.I)
-SECRET_TEXT = re.compile(r'https?://\S+|discord(?:app)?\.gg/\S+|roblox\.com/\S+|_\|WARNING[^\s"\']*|[\w+/=-]{40,}', re.I)
+SECRET_KEY = re.compile(r'pw|pass|pin|webhook|hook|server|link|url|cookie|token|secret|ping|user|account|owner|^bg_second$', re.I)
+SECRET_TEXT = re.compile(r'https?://\S+|discord(?:app)?\.gg/\S+|roblox\.com/\S+|roblox(?:-player)?:\S+|_\|WARNING[^\s"\']*'
+                         r'|[\w+/=-]{40,}|[\w-]{20,}\.[\w-]{6,}\.[\w-]{20,}', re.I)
 
 
 def clean_text(s):
