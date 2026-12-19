@@ -28,7 +28,7 @@ def _job(app):
 
 
 def add_alt(app, args):
-    """As the tk Add window: the cookie goes straight to multi_accounts.add, never into a log or an answer."""
+    """The cookie is never logged or sent back."""
     cookie = args.get('cookie')
     if not isinstance(cookie, str) or not cookie.strip():
         raise ValueError('paste the cookie first')
@@ -62,7 +62,7 @@ def alt_on(app, args):
     if not isinstance(args.get('on'), bool):
         raise ValueError('on is true or false')
     app._alt_on(a, args['on'])
-    app._reload_alts()                  # tk rows follow the file
+    app._reload_alts()
     return args['on']
 
 
@@ -80,7 +80,7 @@ def alt_window(app, args):
 
 
 def alts_split(app, args):
-    """Spreads the alts that are on over the windows, Accounts per window in each."""
+    """Spread the enabled alts over the windows, the set number in each."""
     import bg_split
     m = mod(app)
     per = m.game.load_settings().get('bg_per_window')
@@ -94,7 +94,7 @@ def alts_split(app, args):
 
 
 def remove_alt(app, args):
-    """The page asked first, as the tk Remove did."""
+    """Remove an alt from the list."""
     mod(app).multi_accounts.remove(_alt(app, args).get('user_id'))
     app._reload_alts()
     return True

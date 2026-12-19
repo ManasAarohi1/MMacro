@@ -19,7 +19,7 @@ FRESH = (0, False, False, 0, None)
 ON = False
 FISHING = set()             # alt user ids fishing now: the CPU saver leaves them at full speed
 SAID = {'fish': ''}
-SWAP_S = 0.05               # wait after a switch while reels take turns (measured)
+SWAP_S = 0.05               # wait after a switch while reels take turns
 SWAP_MAX_S = 0.12           # switches slower than this on average: one catch at a time, turns lose fish
 BITE_EVERY_S = 0.1          # bite looks at the other windows while one reels
 SWAP = {'cost': 0.0, 'reels': 0}
@@ -79,7 +79,7 @@ def why_not(row, name, hwnds):
         return 'no window'
     if not row or name in row['menu']:
         return 'not in a server'
-    if game.u32.IsIconic(hwnds[0]):
+    if multi_tools.iconic(hwnds[0]):
         return 'minimised'
     (_, _, cw, ch), s = game._client(hwnds[0])
     if ch / s < MIN_H:

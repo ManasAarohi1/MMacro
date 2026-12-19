@@ -1,4 +1,4 @@
-"""Items page keys the tk page saves outside its vars: the Memory Match rewards to skip."""
+"""Items page keys saved outside the tk vars: Memory Match rewards to skip."""
 import os
 
 from webui.settings import _names, mod
@@ -8,8 +8,7 @@ _skip = {'key': None, 'v': []}
 
 
 def _skip_get(app):
-    """Re-read only when the settings file changes (this runs every poll). Names of pictures no longer shipped are
-    left out, or the page sends them back and every save is refused."""
+    """Re-read only when the settings file changes. Leave out pictures no longer shipped, or every save is refused."""
     game = mod(app).game
     try:
         st = os.stat(game.CONFIG_FILE)
@@ -25,13 +24,13 @@ def _skip_get(app):
 def _skip_set(app, v):
     m = mod(app)
     _names(v, set(m.memmatch.rewards()))
-    m.game.save_settings({'memory_skip': sorted(v)})     # as the tk picker saves it
+    m.game.save_settings({'memory_skip': sorted(v)})     # same format the tk picker writes
 
 
 EXTRA = {
     'memory_skip': dict(kind='list', get=_skip_get, set=_skip_set, items=lambda app: mod(app).memmatch.rewards()),
     'quest_dismiss': dict(kind='bool'),
-    # read by the run from config.json: no tk widgets
+    # read by the run from config.json, no widgets
     'quest_break_biomes': dict(kind='multi', store='cfg', default=[],
                                choices=lambda app: [(b, mod(app).pretty(b)) for b in mod(app).questboard.BREAK_BIOMES],
                                check=lambda app, v: _names(v, set(mod(app).questboard.BREAK_BIOMES))),

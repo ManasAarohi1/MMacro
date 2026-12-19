@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import threading
 import time
-import winreg
 from ctypes import wintypes
 from xml.sax.saxutils import escape
 
@@ -20,8 +19,12 @@ import bgmode
 import game
 import multi_accounts
 import multi_tools
+import plat
 
-u32 = game.u32
+if plat.WIN:
+    import winreg
+
+u32 = getattr(game, 'u32', None)
 TICK_S = 3
 SWP = 0x0414                # NOZORDER | NOACTIVATE | NOSENDCHANGING (skips Roblox's minimum size)
 STICK, TRIES = 3, 30        # checks in place before a window is left alone; tries before giving up
@@ -71,7 +74,7 @@ def fits(o, c, x, y, w, h):
 
 
 def place_pass(hwnds, state, c):
-    """New alt windows to the saved spot and size, again each pass until they stay. state: hwnd -> [slot, ok, tries]."""
+    """Moves alt windows to the saved spot and size, each pass, until they stay. state: hwnd -> [slot, ok, tries]."""
     mode = c.get('multi_win_place', 'off')
     for gone in set(state) - set(hwnds):
         del state[gone]
@@ -101,6 +104,8 @@ def place_pass(hwnds, state, c):
 
 
 def alt_windows(pids):
+    if not plat.WIN:
+        return []               # no window placing outside Windows
     return [hw for p in multi_tools.alts(pids) for hw in multi_tools.windows_of(p)[:1]]
 
 
@@ -125,7 +130,7 @@ def _name(pid):
 def extra_windows(runs, limit=1):
     """Alt clients with more game windows than limit are closed; the alt starts again by itself."""
     count = {}
-    for w in game.mkey.get_all_windows():
+    for w in game.mkey.get_all_windows() if plat.WIN else ():
         if w.class_name == 'WINDOWSCLIENT' and w.status == 'visible':
             count[w.pid] = count.get(w.pid, 0) + 1
     out = []
@@ -142,7 +147,7 @@ def extra_windows(runs, limit=1):
 
 
 def strap_extras(min_age_s=60, now=None):
-    """Keeps the oldest *strap helper; extras open a minute or more are closed."""
+    """Keeps the oldest *strap helper; extras that have run a minute or more are closed."""
     now = time.time() if now is None else now
     helpers = []
     for p in psutil.process_iter(['name', 'create_time']):
@@ -167,7 +172,7 @@ POPUPS = ('connectivity error',)
 def close_popups():
     """Closes *strap 'Connectivity error' popups (many alts start at once). Title and owner must match."""
     n = 0
-    for w in game.mkey.get_all_windows():
+    for w in game.mkey.get_all_windows() if plat.WIN else ():
         if w.status == 'visible' and (w.windowtext or '').strip().lower() in POPUPS and _name(w.pid).endswith('strap.exe'):
             u32.PostMessageW(w.hwnd, 0x0010, 0, 0)     # WM_CLOSE
             n += 1
@@ -368,9 +373,11 @@ def profile_delete(name, folder=PROFILES):
     os.remove(_profile(name, folder))
 
 
-# ------------------------------------------------------------------ Windows clock, desktop heap, multi-instance
+# ---- Windows clock, desktop heap, multi-instance
 def _admin(exe, args):
     """Windows asks the player for admin. Raises if they say no."""
+    if not plat.WIN:
+        raise PermissionError(multi_tools.NA)
     if ctypes.windll.shell32.ShellExecuteW(None, 'runas', exe, args, None, 0) <= 32:
         raise PermissionError('Windows did not allow it')
 
@@ -399,6 +406,8 @@ SHARED = re.compile(r'SharedSection=(\d+),(\d+)(,\d+)?')
 
 def heap_now():
     """(full value, desktop heap KB) or (None, None)."""
+    if not plat.WIN:
+        return None, None
     try:
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, SUBSYS) as k:
             v = winreg.QueryValueEx(k, 'Windows')[0]
@@ -502,7 +511,7 @@ def multi_start(close):
     return MI['say']
 
 
-# ------------------------------------------------------------------ the loop next to the alts
+# ---- the loop next to the alts
 def watch(pids, halt, say):
     """One thread for all of it; every setting is read each pass so it can change while alts run."""
     state, capped, t = {}, set(), 0
@@ -510,7 +519,7 @@ def watch(pids, halt, say):
         t += TICK_S
         c = cfg()
         runs = list(multi_accounts.RUN.values())
-        if (state or c.get('multi_win_place', 'off') != 'off') and not bgmode.WORKER:   # in there they are stacked
+        if (state or c.get('multi_win_place', 'off') != 'off') and not bgmode.WORKER:   # windows in the worker are stacked, so no placing
             _say(say, 'place_failed', place_pass, alt_windows(pids), state, c)
         if c.get('multi_ram_cap'):
             for pid in _say(say, 'ram_cap_failed', cap_pass, runs, capped, c.get('multi_ram_cap_mb', 2048)) or []:

@@ -1,4 +1,4 @@
-// Report a bug: the player's words plus logs and settings (links and passwords taken out), sent to Manas.
+// Report a bug: the player's words plus logs and settings, with links and passwords taken out.
 import { h, card, row, sub, api, toast } from '../app.js';
 
 let said;

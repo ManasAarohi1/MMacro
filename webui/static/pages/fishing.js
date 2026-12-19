@@ -1,10 +1,10 @@
-// Auto fishing: walking and selling settings, this run's catch on the side.
+// Auto fishing settings and this run's stats.
 import { h, card, row, toggle, switchEl, number, button, enter, enterList, animateNumber, toast, modal, api, S, META } from '../app.js';
 
 const el = {};
 
-// The app refuses two at once (and shows a tk box), so say it here instead of sending.
-// Listens in the capture phase on any box holding the switch, so the switch's own commit never runs.
+// The app refuses fishing and Eden together, so block it here.
+// Capture phase, so the switch's own change handler never runs.
 export function oneOf(box, other, msg) {
   box.addEventListener('change', e => {
     if (!e.target.matches('.sw') || !e.target.checked || !S.settings[other]) return;
@@ -15,7 +15,7 @@ export function oneOf(box, other, msg) {
   return box;
 }
 
-// Auto-buy at Flarg's shop: {item: amount or ''}, '' = all; the daily items always buy their daily amount
+// Auto-buy list: {item: amount}, '' = all. Daily items always buy their daily amount.
 const X = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" ' +
   'stroke-linecap="round" aria-hidden="true"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7"/></svg>';
 const MOST = 1000000;
@@ -52,8 +52,8 @@ function shopRow(name) {
   return r;
 }
 
-// One imported walk: Import .ahk (native file box) and Use built-in. The other walk is never touched.
-// No file box (a browser, or it failed): a box to paste the file's path shows instead.
+// Import an .ahk walk or go back to the built-in one.
+// With no file box, a box to paste the path shows instead.
 function pathRow(part, label, hint) {
   const now = h('span', { class: 'fish-path dim' });
   const load = async path => {
@@ -126,6 +126,7 @@ export default {
     el.sellAmount = number('fish_sell_amount', { width: 72, label: 'Sell amount' });
 
     const walking = card({ title: 'Walking' },
+      toggle('fish_vip', 'VIP', "Only if you own the VIP pass (it walks faster). VIP+ alone doesn't count"),
       row('Fishing buttons', 'Only needed if a click misses the bar or the shop', button('Calibrate', 'calibrate')));
 
     const selling = card({ title: 'Selling' },

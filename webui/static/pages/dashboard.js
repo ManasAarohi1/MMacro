@@ -1,4 +1,4 @@
-// Live data from S.live; switches bound to settings.
+// Live data from S.live. Switches are bound to settings.
 import { h, card, switchEl, button, buttons, dot, swap, roll, animateNumber, enterList, clock, S } from '../app.js';
 import { chaliceLine } from './items.js';
 
@@ -64,7 +64,7 @@ export default {
       const first = !el.name.textContent;
       const change = () => { el.name.textContent = name; el.dot.style.background = L.biome_colour; };
       first ? change() : swap(el.name.parentElement, change);
-      const [a, b] = el.washes;              // cross-fade the tint: the hidden layer takes the new colour
+      const [a, b] = el.washes;              // Cross-fade the tint. The hidden layer takes the new colour.
       b.style.background = L.biome_colour;
       b.style.opacity = L.biome ? WASH : 0;
       a.style.opacity = 0;
@@ -72,7 +72,7 @@ export default {
     }
     const gone = L.biome_since;
     el.since.textContent = !gone ? '' : gone >= 60 ? `for ${Math.floor(gone / 60)} min` : `for ${gone} s`;
-    el.state.textContent = L.running ? L.phase : (L.bg_wait || 'Press Start or F1');
+    el.state.textContent = L.running ? L.phase : (L.phase || L.bg_wait || 'Press Start or F1');
     el.altsBox.hidden = L.alts_running === null || L.alts_running === undefined;
     animateNumber(el.alts, L.alts_running ?? 0);
     el.boost.hidden = !L.chalice?.active.length;

@@ -1,4 +1,4 @@
-"""Accounts page keys for multi_windows. store=cfg: kept in config.json, no tk var."""
+"""Accounts page keys for multi_windows. store=cfg: kept in config.json."""
 import re
 
 AFK_ACTIONS = ('', 'jump', 'ws', 'zoom', 'off')

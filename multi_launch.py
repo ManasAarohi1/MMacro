@@ -55,7 +55,7 @@ def closer(app, halt, say):
 
 
 def close_alts():
-    """Close every alt client this macro runs. How many."""
+    """Close every alt client this macro runs. Returns how many."""
     n = 0
     for uid in list(ma.RUN):
         n += 1

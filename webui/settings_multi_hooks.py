@@ -1,4 +1,4 @@
-"""Accounts page keys for multi_hooks. store=cfg: kept in config.json, no tk var."""
+"""Accounts page keys for multi_hooks. store=cfg: kept in config.json."""
 import multi_hooks
 
 _URL = dict(kind='text', store='cfg', default='', max=400, pattern=r'https://\S{3,400}')

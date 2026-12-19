@@ -1,7 +1,7 @@
 # Ported from M.J.JARAM (https://github.com/ManasAarohi1/M.J.JARAM) by Jirach1, Cresqnt and Manas.
 # Licensed under the GNU Affero General Public License v3.0: see LICENSES/AGPL-3.0.md and NOTICE.
-"""Multi-account web (from M.J.JARAM): sign in with a browser, open a signed-in browser, block lists,
-private server links. Talks only to roblox.com, as each account, with its own cookie."""
+"""Multi-account web: sign in with a browser, block lists, private server links.
+Talks only to roblox.com, each account with its own cookie."""
 import json
 import os
 import re
@@ -24,7 +24,7 @@ SERVERS = 'https://games.roblox.com/v1/games/%s/private-servers?limit=25&exclude
 VIP = 'https://games.roblox.com/v1/vip-servers/%s'
 UNIVERSE = 'https://apis.roblox.com/universes/v1/places/%s/universe'
 CREATE = 'https://games.roblox.com/v1/games/vip-servers/%s'
-PACE_S = 1.5            # between calls on one account
+PACE_S = 1.5            # seconds between calls on one account
 NAMES_MAX = 100
 _CSRF = {}              # user_id -> last token Roblox handed back
 
@@ -75,7 +75,7 @@ def parse_names(text):
 
 
 def user_ids(acct, names):
-    """([user ids], [names not found])."""
+    """Returns (user ids, names not found)."""
     ids = [n for n in names if n.isdigit()]
     words = [n for n in names if not n.isdigit()]
     ok = [w for w in words if re.fullmatch(r'\w{3,20}', w)]
@@ -135,7 +135,7 @@ def link_of(data):
 
 
 def server_link(acct, price=None, wait=time.sleep):
-    """(link or '', what happened). Makes a server only when price is set (the page asked first)."""
+    """Returns (link or '', status). Makes a server only if price is given: the user agreed to it."""
     status, data = _api(acct, SERVERS % PLACE, wait=wait)
     if status == 401:
         return '', 'signed out'
@@ -193,7 +193,7 @@ def browser(job, on_cookie):
     """Roblox in a pywebview window. job = {url, title, cookie?}, sent over a pipe, never in the command line.
     on_cookie(value) for each new sign-in the window gets. Returns the exit code (3 = no WebView2)."""
     p = subprocess.Popen(_command(), cwd=HERE, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                         stderr=subprocess.DEVNULL, creationflags=0x08000000)
+                         stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     with p.stdin:
         p.stdin.write((json.dumps(job) + '\n').encode())
     for line in p.stdout:
@@ -241,7 +241,7 @@ def browser_main():
                     return
 
     webview.start(run, gui='edgechromium', private_mode=True)
-    os._exit(0)                  # run() may sit in a cookie read the closed window never answers
+    os._exit(0)                  # run() can wait on a cookie read the closed window never answers
 
 
 if __name__ == '__main__':

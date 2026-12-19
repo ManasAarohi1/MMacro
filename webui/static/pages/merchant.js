@@ -102,7 +102,7 @@ function draw(v = lists()) {
 export default {
   render(root) {
     root.classList.add('cols', 'shop');
-    META.settings.collect_merchants?.choices.sort();   // tk builds them backwards; it shows Jester, Mari
+    META.settings.collect_merchants?.choices.sort();   // sort so the tabs read in order
 
     el.add = h('input', { class: 'in', placeholder: 'Item name', 'aria-label': 'Item name', spellcheck: 'false', autocomplete: 'off' });
     el.add.addEventListener('keydown', e => e.key === 'Enter' && add(el.add.value));

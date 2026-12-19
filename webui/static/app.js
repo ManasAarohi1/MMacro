@@ -2,10 +2,11 @@
 // Pages live in pages/<key>.js and export default { render(el, head), tick(S) }. See ../SPEC.md.
 
 const TOKEN = new URLSearchParams(location.search).get('t') || '';
+window.say?.('script started');
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 export const EASE = 'cubic-bezier(.22, 1, .36, 1)';
 export let S = { settings: {}, live: {} };      // latest /api/state
-export let META = { settings: {}, pages: [] };  // /api/meta: kinds, choices, pages
+export let META = { settings: {}, pages: [] };  // Kinds, choices and pages from /api/meta
 const listeners = new Set();
 
 // ------------------------------------------------------------------ api
@@ -28,7 +29,7 @@ export const api = {
     const j = await call('POST', '/api/set', { key, value });
     S.settings[key] = j.value;
     refresh(key);
-    setTimeout(poll, 150);       // traces may have changed other settings
+    setTimeout(poll, 150);       // Other settings may have changed too
     return j.value;
   },
   async do(action, args = {}) {
@@ -239,10 +240,13 @@ export async function commit(b, value) {
   }
 }
 
-export function switchEl(key, label) {
+export function switchEl(key, label, sure) {   // sure(): asked before turning on, false keeps it off
   const el = h('input', { class: 'sw', type: 'checkbox', 'aria-label': label });
   const b = bind(key, el, v => { el.checked = !!v; });
-  el.addEventListener('change', () => commit(b, el.checked));
+  el.addEventListener('change', async () => {
+    if (el.checked && sure && !await sure()) { el.checked = false; return; }
+    commit(b, el.checked);
+  });
   return el;
 }
 
@@ -277,12 +281,19 @@ export function select(key, { label } = {}) {
   return el;
 }
 
-export function chips(key, { label } = {}) {   // pick any of a setting's choices
+export function chips(key, { label, empty = 'Nothing to pick yet' } = {}) {   // pick any of a setting's choices
   const el = h('div', { class: 'chips', role: 'group', 'aria-label': label });
-  const btns = (META.settings[key]?.choices || []).map(([v, l]) =>
-    h('button', { class: 'ch', type: 'button', 'aria-pressed': 'false', text: l, 'data-v': v }));
-  el.append(...btns);
-  const b = bind(key, el, v => btns.forEach(x => x.setAttribute('aria-pressed', String((v || []).includes(x.dataset.v)))));
+  let btns = [], was;
+  const b = bind(key, el, v => {
+    const list = S.choices?.[key] || META.settings[key]?.choices || [];     // Choices can change while open
+    const now = JSON.stringify(list);
+    if (now !== was) {
+      was = now;
+      btns = list.map(([c, l]) => h('button', { class: 'ch', type: 'button', 'aria-pressed': 'false', text: l, 'data-v': c }));
+      el.replaceChildren(...(btns.length ? btns : [h('p', { class: 'hp', style: 'margin:0', text: empty })]));
+    }
+    btns.forEach(x => x.setAttribute('aria-pressed', String((v || []).includes(x.dataset.v))));
+  });
   el.addEventListener('click', e => {
     const x = e.target.closest('.ch');
     if (!x) return;
@@ -361,7 +372,7 @@ function active(i, scroll = true) {
   if (scroll) menu.items[i].scrollIntoView({ block: 'nearest' });
 }
 
-function step(from, by) {        // next pickable option from `from`, stopping at the ends
+function step(from, by) {        // next pickable option after from, or -1 at either end
   const { opts } = menu;
   for (let j = from + by; j >= 0 && j < opts.length; j += by) if (!opts[j].disabled) return j;
   return -1;
@@ -377,7 +388,7 @@ function pick(i) {
   sel.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-function jump(ch) {              // type-to-jump: letters typed close together build one search
+function jump(ch) {              // letters typed quickly make one search
   clearTimeout(jump.t);
   jump.t = setTimeout(() => { if (menu) menu.q = ''; }, 600);
   const q = menu.q += ch.toLowerCase(), n = menu.opts.length;
@@ -465,7 +476,7 @@ export function buttons(...btns) { return h('div', { class: 'btns' }, ...btns); 
 export function kbd(k) { return h('kbd', { class: 'kc', text: k }); }
 export function dot(colour) { return h('span', { class: 'dt', style: `background:${colour}` }); }
 
-function askLink() {             // Background mode's Start with no private server link: paste it here
+function askLink() {             // Background mode needs the private server link: paste it here
   return new Promise(done => {
     const box = h('input', { class: 'in', type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Private server link',
       placeholder: 'https://www.roblox.com/share?code=...', value: S.settings.private_server || '' });
@@ -493,7 +504,7 @@ function askLink() {             // Background mode's Start with no private serv
   });
 }
 
-function askPassword(name) {     // Background mode's first Start: the Windows password once, checked before it is kept
+function askPassword(name) {     // Background mode's first Start: the Windows password, checked once
   return new Promise(done => {   // 'yes' saved, 'without' Background mode off for this Start, 'self' Windows asks, '' cancelled
     const box = h('input', { class: 'in', type: 'password', autocomplete: 'off', 'aria-label': 'Password', placeholder: 'Password, not PIN' });
     const said = h('p', { class: 'hp', 'aria-live': 'polite' });
@@ -527,7 +538,7 @@ function askPassword(name) {     // Background mode's first Start: the Windows p
   });
 }
 
-export function runButton() {   // Start / Stop with its key, quiet pulse while running
+export function runButton() {   // Start or Stop with its key. Pulses while running.
   const el = h('button', { class: 'b1', type: 'button' });
   let state = '';
   const show = () => {
@@ -676,16 +687,18 @@ async function poll() {
 
 async function boot() {
   META = await api.meta();
+  window.say?.('meta read');
   S = await api.state();
   call('POST', '/api/do', { action: 'items.info', args: {} }).then(j => {
     for (const [n, c] of Object.entries(j.result?.colours || {})) hues[squash(n)] = c;
-  }).catch(() => { /* no dots */ });
+  }).catch(() => { /* no colour dots */ });
   buildNav();
   document.getElementById('go').replaceWith(Object.assign(runButton(), { id: 'go' }));
+  document.getElementById('support').onclick = () => api.do('open_link', { to: 'invite' }).catch(e => toast(e.message, 'bad', 5000));
   addEventListener('resize', movePill);
   document.addEventListener('visibilitychange', () => document.hidden || poll());
   await show((location.hash || '#dashboard').slice(1));
   poll();
 }
 
-boot().catch(e => toast('Could not reach MMacro: ' + e.message, 'bad', 15000));
+boot().catch(e => { window.say?.('boot failed: ' + e.message); toast('Could not reach MMacro: ' + e.message, 'bad', 15000); });

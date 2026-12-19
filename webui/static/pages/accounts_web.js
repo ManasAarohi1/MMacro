@@ -31,7 +31,7 @@ export default {
         `Each alt with no private server buys one at ${price} Robux. Roblox refuses if the price is not exactly ${price}. Robux spent is not given back.`,
         `Buy at ${price} Robux`)) return;
       await run('web_links', make ? { create: true, price } : {});
-      el.create.checked = false;          // per run: never left on
+      el.create.checked = false;          // Untick after each run
     });
     el.out = h('div', { class: 'hp', style: 'white-space:pre-wrap;margin-top:8px' });
     return [card({ title: 'Roblox website' },

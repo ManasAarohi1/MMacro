@@ -13,11 +13,12 @@ import cv2
 import numpy as np
 
 import game
+import plat
 
 FPS = 20
 BEFORE_S = 90            # log shows the aura after its cutscene
 AFTER_S = 30
-HEIGHTS = {'768p': 768, '1080p': 1080, '1440p': 1440, '4K': 2160}     # two minutes of frames in memory
+HEIGHTS = {'768p': 768, '1080p': 1080, '1440p': 1440, '4K': 2160}     # frames kept in memory: BEFORE_S + AFTER_S
 HEIGHT = 768
 QUALITY = 75
 SHOT_S = 5               # embed picture this long before the log line
@@ -173,7 +174,7 @@ def combo_text(held):
 
 def capture_keys(timeout=15.0, down=None):
     """Wait for the player's clip key (or combo) and return it as text. None on timeout or Esc."""
-    down = down or (lambda vk: bool(game.u32.GetAsyncKeyState(vk) & 0x8000))
+    down = down or (plat.key_down if not plat.WIN else lambda vk: bool(game.u32.GetAsyncKeyState(vk) & 0x8000))
     end, held = time.monotonic() + timeout, []
     while time.monotonic() < end:
         now = [vk for vk in range(0x01, 0xFF) if vk not in SKIP_VKS and down(vk)]
@@ -196,6 +197,10 @@ def press_keys(text):
     held = []
 
     def send(code, up):
+        if not plat.WIN:                    # game._key, not _send: the recorder hears it whatever is in front
+            if game._key(code, up) is False:
+                raise OSError('no key for code 0x%02X on this keyboard' % code)
+            return
         flags = (0x0002 if up else 0) | (0x0001 if code in EXTENDED else 0)
         inp = game.IN(type=1, ki=game.KI(wVk=code, wScan=game.u32.MapVirtualKeyW(code, 0), dwFlags=flags,
                                          time=0, dwExtraInfo=0))

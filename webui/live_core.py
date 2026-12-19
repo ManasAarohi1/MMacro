@@ -58,7 +58,7 @@ def live(app):
         _watch_notices(app)
     running = bool(app.running)
     name = m.base_biome(app.biome_now) if running else ''
-    phase = (app.phase_text or 'Running') if running else ''
+    phase = (app.phase_text or 'Running') if running else (app.phase_text if app.updating else '')   # update download
     return {
         'version': m.VERSION,
         'running': running,

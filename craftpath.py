@@ -1,7 +1,6 @@
 """Walk to Stella's cauldron, from spawn after the Collection camera squaring."""
 
-# Holds on the bridge. Past it the walk turns sooner and keeps
-# Space held up the tall grass steps: let go sooner and the no-VIP walk stalls under them
+# Holds on the bridge. Keep Space held up the tall grass steps: letting go sooner stalls the no-VIP walk
 ROUTE = [
     (0.0, 'down', 's'), (0.0, 'down', 'a'), (3.0, 'up', 'a'), (5.65, 'up', 's'), (5.7, 'down', 'd'), (6.5, 'up', 'd'),
     (6.55, 'down', 'a'), (7.15, 'up', 'a'), (7.2, 'down', 'w'), (7.27, 'up', 'w'), (7.32, 'down', ' '), (7.32, 'down', 's'),
@@ -18,7 +17,7 @@ def slow(route):
 
 
 ROUTE_FREE = slow(ROUTE)
-# Abyssal Hunter + VIP walks faster: the same way, retimed and tuned for it
+# Abyssal Hunter with VIP walks faster: same path, retimed for it
 ROUTE_ABYSSAL = [
     (0, 'down', 's'), (0, 'down', 'a'), (2, 'up', 'a'), (3.767, 'down', 'd'), (3.767, 'up', 's'), (4.3, 'up', 'd'),
     (4.334, 'down', 'a'), (4.734, 'up', 'a'), (4.8, 'down', ' '), (4.883, 'up', ' '), (4.9, 'down', 's'),
@@ -33,14 +32,14 @@ END = ROUTE[-3][0]
 STELLA = [e for e in ROUTE if e[2] != 'f'] + [(END + 0.1, 'down', 'd'), (END + 0.25, 'up', 'd'),
                                              (END + 0.35, 'down', 'w'), (END + 0.65, 'up', 'w')]
 
-# Spawn -> Fischl (the daily shop, under the tree by the three tents): the Stella walk to the wall past the river,
-# then round the water to stand on his far side, so he is in front of the camera (E only works on what it can see)
+# Spawn to Fischl (the daily shop under the tree by the three tents). Follow the Stella walk to the wall past the river,
+# then go round the water to his far side: E only works on what the camera sees
 FISCHL = [e for e in ROUTE if e[0] < 14.27] + [(14.27, 'up', 's'), (14.32, 'down', 'd'), (16.32, 'up', 'd'),
                                                (16.37, 'down', 's'), (17.22, 'up', 's'), (17.27, 'down', 'd'),
                                                (17.92, 'up', 'd'), (17.97, 'down', 'w'), (18.12, 'up', 'w')]
 FISCHL_FREE = slow(FISCHL)
 
-# Spawn -> Memory Match stand; no VIP = longer D
+# Spawn to the Memory Match stand. No VIP walks hold D longer
 MEMORY = [(0.0, 'down', 'w'), (0.8, 'down', 'a'), (9.0, 'up', 'a'), (9.0, 'up', 'w'), (9.2, 'down', 's'),
           (9.35, 'up', 's'), (9.45, 'down', 'd'), (12.0, 'up', 'd'), (12.1, 'down', 'w'), (12.9, 'up', 'w')]
 MEMORY_FREE = [(0.0, 'down', 'w'), (1.4, 'down', 'a'), (9.0, 'up', 'a'), (9.0, 'up', 'w'), (9.2, 'down', 's'),

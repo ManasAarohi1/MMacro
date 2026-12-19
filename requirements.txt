@@ -1,9 +1,26 @@
+# Every system
 numpy>=1.24,<2.4
 pillow>=10.0
-pynput>=1.7
 psutil>=5.9
-mousekey>=1.0
 opencv-python>=4.8
 rapidocr_onnxruntime>=1.4,<1.5
 pywebview==6.2.1
 discord.py>=2.4,<3
+
+# Windows and macOS. On Linux port/run_linux.sh installs pynput on its own, without its "evdev" part:
+# evdev has no ready-made build and would need a C compiler, and MMacro never uses it.
+pynput>=1.7; sys_platform != "linux"
+
+# Windows
+mousekey>=0.10; sys_platform == "win32"
+
+# macOS
+pyobjc-framework-Quartz>=10.0; sys_platform == "darwin"
+pyobjc-framework-Cocoa>=10.0; sys_platform == "darwin"
+pyobjc-framework-ApplicationServices>=10.0; sys_platform == "darwin"
+# python.org's Python trusts no web sites by itself; with this, webhooks and sign-ins work
+certifi; sys_platform == "darwin"
+
+# Linux (six is the other part pynput needs)
+python-xlib>=0.33; sys_platform == "linux"
+six>=1.16; sys_platform == "linux"

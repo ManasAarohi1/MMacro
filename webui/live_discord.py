@@ -1,4 +1,4 @@
-"""Discord page: how the last Send a test went ({n, state: sending|ok|bad, text}, or None), and the bot's state."""
+"""Discord page: result of the last Send a test ({n, state: sending|ok|bad, text}, or None) and the bot's state."""
 import discord_bot
 from webui.settings import mod
 

@@ -1,4 +1,4 @@
-/* MMacro web UI: graphite ramp, one pink for logo and focus, biome colours as the only colour. */
+/* Greys with one pink for the logo and focus. Biome colours are the only other colour. */
 :root {
   color-scheme: dark;
   --side: #0f0f10; --bg: #141415; --card: #19191b; --raised: #232325; --hover: #2a2a2d; --track: #2e2e31;
@@ -24,7 +24,7 @@ button, input, select { font: inherit; color: inherit; }
 .dim { color: var(--dim); }
 .mu { color: var(--muted); }
 
-/* ------------------------------------------------------------------ shell */
+/* shell */
 .shell { display: flex; height: 100vh; }
 .side { width: 240px; flex: none; display: flex; flex-direction: column; padding: 20px 12px 16px; background: var(--side);
   border-right: 1px solid var(--line); }
@@ -61,7 +61,7 @@ kbd, .kc { font: 500 12px var(--mono); color: var(--text); background: var(--rai
 .page.cols > .wide { grid-column: 1 / -1; }
 @container (max-width: 760px) { .page.cols { grid-template-columns: minmax(0, 1fr); } }
 
-/* ------------------------------------------------------------------ controls */
+/* controls */
 .cd { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 8px 24px;
   transition: transform .2s var(--ease), border-color .2s; }
 .cd:hover { transform: translateY(-1px); border-color: var(--line-strong); }
@@ -98,7 +98,7 @@ select.in { appearance: none; padding-right: 28px; cursor: pointer; text-overflo
   background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23a1a1a6' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 10px center / 10px 6px; }
 select.in[aria-expanded="true"] { border-color: var(--line-strong); background-color: var(--card); }
 
-/* the list every select opens (app.js menus) */
+/* The list every select opens */
 .menu { position: fixed; z-index: 30; max-width: min(360px, calc(100vw - 16px)); overflow-y: auto; overscroll-behavior: contain;
   padding: 4px; background: var(--raised); border: 1px solid var(--line-strong); border-radius: 10px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .05); font-size: 13px; }
@@ -129,6 +129,13 @@ select.in[aria-expanded="true"] { border-color: var(--line-strong); background-c
 .b1.on .kc { background: var(--bg); color: var(--text); border-color: var(--line-strong); }
 .b1:disabled { opacity: .6; cursor: default; }
 .side .b1 { width: 100%; }
+.side .dc { height: 36px; border: 0; border-radius: 10px; background: #5865f2; color: #fff; font-size: 14px; font-weight: 500;
+  display: flex; align-items: center; justify-content: center; gap: 10px; cursor: pointer;
+  transition: transform .1s var(--ease), background-color var(--fast); }
+.side .dc:hover { background: #4752c4; }
+.side .dc:active { transform: scale(.98); }
+.side .dc svg { width: 20px; height: 20px; fill: currentColor; }
+@media (max-height: 600px) { .side .dc { display: none; } }
 .btns { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -142,13 +149,13 @@ select.in[aria-expanded="true"] { border-color: var(--line-strong); background-c
 @keyframes pulse { 50% { opacity: .3; } }
 .empty { color: var(--muted); font-size: 13.5px; padding: 12px 0; }
 
-/* ------------------------------------------------------------------ motion helpers */
+/* motion helpers */
 .page.enter { animation: page-in var(--page) var(--ease) both; }
 @keyframes page-in { from { opacity: 0; transform: translateY(6px); } }
 .roll { display: inline-flex; overflow: hidden; vertical-align: bottom; }
 .roll > span { display: inline-block; }
 
-/* ------------------------------------------------------------------ toasts */
+/* toasts */
 .toasts { position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 10;
   pointer-events: none; max-width: min(420px, calc(100vw - 40px)); }
 .toast { pointer-events: auto; display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px 10px 14px; border-radius: 10px;
@@ -161,7 +168,7 @@ select.in[aria-expanded="true"] { border-color: var(--line-strong); background-c
 .toast button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 2px; font-size: 15px; line-height: 1; }
 .toast button:hover { color: var(--text); }
 
-/* ------------------------------------------------------------------ modal */
+/* modal */
 .scrim { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px;
   background: rgba(0, 0, 0, .5); }
 .modal { width: min(440px, 100%); background: var(--card); border: 1px solid var(--line-strong); border-radius: 14px;
@@ -170,7 +177,7 @@ select.in[aria-expanded="true"] { border-color: var(--line-strong); background-c
 .modal .in { margin-top: 12px; }
 .modal .btns { justify-content: flex-end; margin-top: 20px; }
 
-/* ------------------------------------------------------------------ small windows */
+/* small windows */
 @media (max-width: 1000px) {
   .side { width: 208px; }
   .main { padding: 20px 20px 28px; }

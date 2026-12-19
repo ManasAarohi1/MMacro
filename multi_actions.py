@@ -8,6 +8,7 @@ import time
 from ctypes import wintypes
 
 import game
+import plat
 import multi_accounts
 import multi_scope
 import multi_tools
@@ -147,6 +148,8 @@ def biomes():
 
 
 def _key(vk, up):
+    if not plat.WIN:
+        return game._key(vk, up)
     flags = game.SCANCODE | (game.KEYUP if up else 0) | (1 if vk in EXTENDED else 0)
     inp = game.IN(type=1, ki=game.KI(wVk=0, wScan=game.u32.MapVirtualKeyW(vk, 0), dwFlags=flags, time=0, dwExtraInfo=0))
     game.u32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
@@ -171,7 +174,7 @@ def run(row, hwnd, busy=lambda: False, stop=lambda: False):
     with game.INPUT_LOCK:
         if busy() or game._down:
             return 'busy'
-        old, was_min, mouse = game.foreground_hwnd(), game.u32.IsIconic(hwnd), game.cursor()
+        old, was_min, mouse = game.foreground_hwnd(), multi_tools.iconic(hwnd), game.cursor()
         try:
             if not game.force_foreground(hwnd):
                 return 'focus'
@@ -204,10 +207,7 @@ def run(row, hwnd, busy=lambda: False, stop=lambda: False):
                 time.sleep(0.05)
             return 'ran'
         finally:
-            if was_min:
-                game.u32.ShowWindow(hwnd, 6)
-            if old and old != hwnd and game.u32.IsWindow(old):
-                game.force_foreground(old)
+            multi_tools.put_back(hwnd, was_min, old)
             game.move_to(*mouse, settle=0)
 
 
@@ -275,7 +275,12 @@ def pick(delay=3.0):
     def go():
         time.sleep(delay)
         x, y = game.cursor()
-        hwnd = game.in_dpi(game.REAL, lambda: game.u32.GetAncestor(game.u32.WindowFromPoint(wintypes.POINT(x, y)), 2))
+        if plat.WIN:
+            hwnd = game.in_dpi(game.REAL, lambda: game.u32.GetAncestor(game.u32.WindowFromPoint(wintypes.POINT(x, y)), 2))
+        else:
+            hwnd = game._window_at(x, y)
+        if not hwnd:
+            return PICK.update(x=None, y=None, colour=None, at=time.time())
         rx, ry, w, h = game._client(hwnd)[0]
         if w > 1 and h > 1 and rx <= x < rx + w and ry <= y < ry + h:
             PICK.update(x=round((x - rx) / (w - 1), 4), y=round((y - ry) / (h - 1), 4), colour=colour_at(x, y), at=time.time())
@@ -287,7 +292,14 @@ def pick(delay=3.0):
 def hotkey(halt, say, poll_s=0.03):
     """The pause key flips PAUSED. Polled like F1/F2: a keyboard hook can freeze Alt+Tab."""
     global PAUSED
-    state, was, vk, n = ctypes.windll.user32.GetAsyncKeyState, False, None, 0
+    was, vk, n = False, None, 0
+    if plat.WIN:
+        state = ctypes.windll.user32.GetAsyncKeyState
+    else:
+        down = getattr(plat, 'key_down', None)
+        if not down:
+            return              # no key reading on this system: pause from the page
+        state = lambda k: 0x8000 if down(k) else 0
     while not halt.wait(poll_s):
         if n % 100 == 0:
             vk = HOTKEYS.get(game.load_settings().get('multi_actions_key', 'F6'), 0x75)

@@ -1,4 +1,4 @@
-// Accounts page part: multi_cpu. Alt windows paused part of the time to save CPU.
+// Accounts page part: CPU limit for alt windows.
 import { h, card, row, toggle, number, chips, sub } from '../app.js';
 import { below } from './macro.js';
 
@@ -19,7 +19,7 @@ export default {
       toggle('multi_cpu_wait_name', 'Wait for sign-in', "An alt runs free until its name shows in its Roblox log"),
       toggle('multi_cpu_hold_biome', 'Full speed in biomes', 'An alt runs free while its server has any biome but Normal'),
       toggle('multi_cpu_hold_merchant', 'Full speed for merchants', 'An alt runs free for 3 minutes after a merchant shows up in its server'),
-      row('Never limit', 'These alts always run at full speed', sub(chips('multi_cpu_exempt', { label: 'Never limit' }))),
+      row('Never limit', 'These alts always run at full speed', sub(chips('multi_cpu_exempt', { label: 'Never limit', empty: 'Your alts show here once you add them in Alts above' }))),
       toggle('multi_cpu_edge', 'Close web helpers', 'Closes the Edge WebView2 helpers an alt window starts while it is in a server. Nothing else is touched'))];
   },
   tick(s) {

@@ -1,4 +1,4 @@
-"""Stats for everything MMacro does, counted from its log events and kept in stats.jsonl for the views."""
+"""Counts what MMacro does from its log lines, kept in stats.jsonl."""
 import collections
 import datetime
 import json
@@ -17,9 +17,10 @@ HISTORY = os.path.join(game.APP_DIR, 'stats.jsonl')
 VIEWS = ('Last run', 'Last hour', 'Today', 'Last 7 days', 'Last 30 days', 'All time', 'Custom')
 BOSS_NAMES = {'Boss': 'Sinister S.'}
 BIOMES = ()                     # shown biome names, set by the app
-KNOWN = set()                   # every real biome name (others are bad log reads), set by the app
+KNOWN = set()                   # real biome names, set by the app (others are bad log reads)
 MERCHANTS = ('Mari', 'Jester', 'Rin')
 ITEMS = ('Biome Randomizer', 'Strange Controller')
+MAX_POINTS = 10 ** 9            # ponytail: no fish points balance gets near this
 
 
 def read_points():
@@ -125,6 +126,7 @@ class Stats:
         self.end = None
         self.last = None
         self.held = None
+        self.odd = 0                                    # readings about ten times off, in a row
         self.reads = 0
         self.saved = (now, collections.Counter())       # time and counts already in the history
 
@@ -134,7 +136,15 @@ class Stats:
     def points(self, value):
         """A new fish points reading; returns its change since the last one."""
         self.reads += 1
+        if value > MAX_POINTS:                          # another number read off a changed screen, even twice
+            return 0
         far = lambda old: old and not old / 3 <= value <= old * 3
+        if self.last and (8 <= value / self.last <= 12 or 8 <= self.last / max(value, 1) <= 12):
+            self.odd += 1                               # a digit read twice or missed ("63,029" as "633,029")
+            if self.odd >= 3:                           # it keeps showing: real, but not counted
+                self.last, self.held, self.odd = value, None, 0
+            return 0
+        self.odd = 0
         if far(self.last) and (self.held is None or far(self.held)):
             self.held = value           # a digit misread or a big buy: counted only if the next reading agrees
             return 0
@@ -294,6 +304,12 @@ def demo():
     assert s.points(7) == 0 and s.points(1250) == 50 and s.points(12500000) == 0 and s.points(1300) == 50 and s.points(1400) == 100
     assert s.points(200) == 0 and s.points(210) == -1190 and s.points(0) == 0 and s.points(900) == 690     # a real big buy counts
     assert c['Fish points gained'] == 1390 and c['Fish points spent'] == 1490
+    assert s.points(16000104547) == 0 and s.points(16000104547) == 0 and s.points(910) == 10      # monitor gone overnight
+    t = Stats(0.0)
+    for v in (63009, 633029, 633068, 63090, 63111, 633203, 633308, 64096):     # sales, a digit read twice
+        t.points(v)
+    assert t.counts['Fish points gained'] == 64096 - 63009 and not t.counts['Fish points spent'], t.counts
+    assert [t.points(v) for v in (6000, 6100, 6200, 6300)] == [0, 0, 0, 100], 'a real tenfold drop: re-based'
     assert readings_for('fishing', 'sell_points before=1200.0 after=1250.0 sell_alls=1') == [1200, 1250]
     assert readings_for('fishing', 'sell_points before=None after=1250.0 sell_alls=1') == [1250] and readings_for('fishing', 'catch n=1') == []
     rec = s.pending(1800.0, wall=1_800_000_000)

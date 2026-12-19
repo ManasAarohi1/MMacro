@@ -1,5 +1,5 @@
-// Background mode page: Roblox on its own hidden Windows desktop, shown in one window; Start/Stop drive it.
-// Plain words for people new to Windows: no file names, no "session".
+// Background mode page: Roblox runs on a hidden desktop, shown in one window.
+// Plain words for UI text: no file names, no "session".
 import { h, card, row, toggle, select, sub, button, buttons, api, S, text } from '../app.js';
 import { below } from './macro.js';
 
@@ -25,7 +25,7 @@ function password(which, label) {
 }
 
 let checked = 0;
-async function check() {          // what is left before Start works, and what Start does
+async function check() {          // what is left before Start works
   checked = Date.now();
   try {
     const got = await api.do('background.check');
@@ -45,7 +45,10 @@ async function check() {          // what is left before Start works, and what S
     ].filter(Boolean));
     }
     el.swap.hidden = !S.settings.bg_swap;
-    if (S.settings.bg_second_on || S.settings.bg_swap) open(true);
+    el.moreRow.hidden = el.selfRow.hidden = !got.second;
+    el.accountRow.hidden = !got.account;
+    if (!got.second) open(false);
+    else if (S.settings.bg_second_on || S.settings.bg_swap) open(true);
   }
   catch (e) { el.check.textContent = e.message; }
 }
@@ -60,7 +63,7 @@ export default {
     el.lines = h('div', { class: 'hp', style: 'white-space:pre-line', 'aria-live': 'polite' });
     el.check = h('div', { class: 'hp', 'aria-live': 'polite' });
     el.show = button('Show Roblox window', 'background.show');
-    el.link = text('private_server', { placeholder: 'Paste it here', label: 'Private server link' });   // the step's own box
+    el.link = text('private_server', { placeholder: 'Paste it here', label: 'Private server link' });
     el.swap = toggle('bg_swap', 'Pause RDPWrapKit', 'An older way. Turn this off and Background mode uses RDPWrapKit ' +
       'instead; your RDPWrapKit shortcuts work again');          // shown only while on, so it can be turned off
     el.swap.hidden = true;
@@ -79,11 +82,14 @@ export default {
       toggle('bg_on', 'Background mode', 'MMacro plays Roblox in its own window, so you can use your PC at the same time.',
         below('bg_on', el.lines, buttons(el.show))),
       row('Before you start', 'What is left to do. This list changes as you fix things', sub(el.check)),
-      toggle('bg_self', 'Sign in myself', 'On: MMacro keeps no Windows password, and Windows asks you to sign in each time the ' +
+      el.accountRow = row('Account', 'The second account of this Mac that plays Roblox',
+        select('bg_rdp_user', { label: 'The second account' })),
+      el.selfRow = toggle('bg_self', 'Sign in myself', 'On: MMacro keeps no Windows password, and Windows asks you to sign in each time the ' +
         'Roblox window opens (your PIN or face may not be offered there; your password works). Off: Start asks for the password once'),
       row('Window size', 'How big the Roblox window is', select('bg_size', { label: 'Window size' })),
-      row('More options', 'A second account in a second window', el.moreBtn),
+      el.moreRow = row('More options', 'A second account in a second window', el.moreBtn),
       el.more);
+    el.accountRow.hidden = true;                                  // check() shows it on a Mac
     c.addEventListener('click', () => setTimeout(check, 400));    // a switch flipped here: the list follows at once
     return c;
   },

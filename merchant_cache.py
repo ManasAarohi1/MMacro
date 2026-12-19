@@ -1,12 +1,17 @@
 """Merchant detection: watch rbx-storage.db for a merchant's animation being used."""
+import atexit
 import glob
 import os
 import re
+import shutil
 import sqlite3
 import struct
+import tempfile
 import threading
 import time
 from urllib.request import pathname2url
+
+import plat
 
 NAMES = ('Mari', 'Jester', 'Rin')
 _ADDRESS = re.compile(rb'/(?:v\d+/)?sc\d+/([0-9a-f]{32})')
@@ -32,7 +37,7 @@ def _changed(path):
 
 def db_path():
     """This account's rbx-storage.db (normal or Store Roblox), the newest if there are several."""
-    found = [os.path.join(LOCAL, 'Roblox', 'rbx-storage.db')]
+    found = [os.path.join(LOCAL, 'Roblox', 'rbx-storage.db') if plat.WIN else os.path.join(plat.roblox_dir(), 'rbx-storage.db')]
     store = os.path.join(glob.escape(os.path.join(LOCAL, 'Packages')), 'ROBLOXCORPORATION.ROBLOX*')
     for sub in (('LocalCache', 'Local', 'Roblox'), ('LocalState',)):
         found += glob.glob(os.path.join(store, *sub, 'rbx-storage.db'))
@@ -57,9 +62,48 @@ def unreadable(path):
     return out
 
 
-def _open(path):
+_COPY = {}      # cache path -> [folder of our copy, size and time of the big file when copied]
+
+
+def _query(uri, sql, args, timeout=2):
+    con = sqlite3.connect(uri, uri=True, timeout=timeout)
+    try:
+        return con.execute(sql, args).fetchall()
+    finally:
+        con.close()
+
+
+def _copy(path):
+    """A read-only copy, for when Roblox keeps the file locked (Sober on Linux). The big file is copied only when it changes."""
+    if path not in _COPY:
+        _COPY[path] = [tempfile.mkdtemp(prefix='mmacro-cache-'), None]
+        atexit.register(shutil.rmtree, _COPY[path][0], True)
+    folder, stamp = _COPY[path]
+    copy = os.path.join(folder, 'rbx-storage.db')
+    st = os.stat(path)
+    if stamp != (st.st_size, st.st_mtime_ns):
+        shutil.copyfile(path, copy)
+        _COPY[path][1] = (st.st_size, st.st_mtime_ns)
+    for end in ('-wal', '-shm'):
+        if os.path.exists(copy + end):
+            os.remove(copy + end)
+    if os.path.exists(path + '-wal'):
+        shutil.copyfile(path + '-wal', copy + '-wal')
+    return 'file:%s?mode=ro' % pathname2url(copy)
+
+
+def _rows(path, sql, args=()):
     """Read-only, so it can't write or create a db."""
-    return sqlite3.connect('file:%s?mode=ro' % pathname2url(path), uri=True, timeout=2)
+    try:
+        return _query('file:%s?mode=ro' % pathname2url(path), sql, args, 0 if path in _COPY else 2)
+    except sqlite3.OperationalError as e:
+        if 'locked' not in str(e):
+            raise
+    try:
+        return _query(_copy(path), sql, args)
+    except sqlite3.DatabaseError:       # copied while Roblox wrote: copy it all again
+        _COPY[path][1] = None
+        return _query(_copy(path), sql, args)
 
 
 def touched(since_ms, path=None):
@@ -67,19 +111,14 @@ def touched(since_ms, path=None):
     path = path or db_path()
     if not path or not os.path.exists(path):
         return []
-    con = _open(path)
-    try:
-        # +category makes sqlite use the atime index
-        rows = con.execute('SELECT content, atime FROM files WHERE +category = 11 AND atime > ?', (int(since_ms),))
-        out = []
-        for content, atime in rows:
-            if content:
-                m = _ADDRESS.search(content)
-                if m:
-                    out.append((m.group(1).decode(), atime))
-        return out
-    finally:
-        con.close()
+    # +category makes sqlite use the atime index
+    out = []
+    for content, atime in _rows(path, 'SELECT content, atime FROM files WHERE +category = 11 AND atime > ?', (int(since_ms),)):
+        if content:
+            m = _ADDRESS.search(content)
+            if m:
+                out.append((m.group(1).decode(), atime))
+    return out
 
 
 _P1, _P2, _P3, _P4, _P5, _M = 0x9E3779B1, 0x85EBCA77, 0xC2B2AE3D, 0x27D4EB2F, 0x165667B1, 0xFFFFFFFF
@@ -134,23 +173,18 @@ def reads(keys, path):
     """{key: (last used atime ms, 1 if it holds our block record else 0)}."""
     if not keys or not path or not os.path.exists(path):
         return {}
-    con = _open(path)
-    try:
-        ids = _ids(keys)
-        rows = con.execute('SELECT id, atime, content = ? FROM files WHERE id IN (%s)' % ','.join('?' * len(ids)),
-                           [BLOCKED] + ids)
-        return {k.hex(): (atime, mark) for k, atime, mark in rows}
-    finally:
-        con.close()
+    ids = _ids(keys)
+    rows = _rows(path, 'SELECT id, atime, content = ? FROM files WHERE id IN (%s)' % ','.join('?' * len(ids)), [BLOCKED] + ids)
+    return {k.hex(): (atime, mark) for k, atime, mark in rows}
 
 
 def block(keys, path):
-    """Swap these files for the block record. Returns {key: last real read in ms, or None if it wasn't cached}."""
+    """Swap these files for the block record. Returns {key: last real read in ms, or None if not cached}."""
     if not keys or not path or not os.path.exists(path):
         return {}
     now_read = reads(keys, path)
     todo = [k for k in sorted(keys) if now_read.get(k, (0, 0))[1] != 1]
-    if not todo:
+    if not todo or path in _COPY:       # ponytail: locked by Roblox, so no block (seen by address only)
         return {}
     wrote = {}
     con = sqlite3.connect('file:%s?mode=rw' % pathname2url(path), uri=True, timeout=5)
@@ -182,13 +216,17 @@ def unblock(keys, path):
     """Remove our block records (Roblox re-downloads the real ones). Returns how many."""
     if not keys or not path or not os.path.exists(path):
         return 0
-    con = sqlite3.connect('file:%s?mode=rw' % pathname2url(path), uri=True, timeout=5)
+    con = sqlite3.connect('file:%s?mode=rw' % pathname2url(path), uri=True, timeout=0 if path in _COPY else 5)
     try:
         ids = _ids(keys)
         n = con.execute('DELETE FROM files WHERE content = ? AND id IN (%s)' % ','.join('?' * len(ids)),
                         [BLOCKED] + ids).rowcount
         con.commit()
         return n
+    except sqlite3.OperationalError as e:
+        if 'locked' not in str(e):
+            raise
+        return 0                        # locked by Roblox: taken out next time it's free
     finally:
         con.close()
 
@@ -200,7 +238,7 @@ class Tracker:
         self.path = path
         self.found, self.found_at = None, 0.0
         self.since = int(time.time() * 1000) if now_ms is None else now_ms
-        self.file_read = {}                 # blocked key -> when Roblox last read it
+        self.file_read = {}                 # blocked key -> (last read, holds our block)
         self.ours = set()
         self.lock = threading.Lock()
 
@@ -232,10 +270,11 @@ class Tracker:
                     continue
                 self.since = max(self.since, atime)
                 came.update(n for n, addresses in known.items() if address in addresses)
-            for key, (atime, _) in read.items():
-                if key in self.file_read and atime > self.file_read[key]:
+            for key, (atime, mark) in read.items():
+                was = self.file_read.get(key)
+                if was and was[1] and mark and atime > was[0]:     # our block read again; a file put back isn't
                     came.update(n for n, keys in files.items() if key in keys)
-                self.file_read[key] = atime
+            self.file_read = dict(read)
             self.ours = {k for k, (_, mark) in read.items() if mark}
         return sorted(came)
 
@@ -293,7 +332,30 @@ if __name__ == '__main__':
         con.commit()
         assert t.poll({}, files) == ['Mari'], visit
         assert t.poll({}, files) == []
+    put_back = lambda key, atime, body: (con.execute('UPDATE files SET content = ?, atime = ? WHERE id = ?',
+                                                     (body, atime, bytes.fromhex(key))), con.commit())
+    put_back(k1, 10 ** 6, b'RBXH real animation')                  # Roblox (or another MMacro) swapped it
+    assert t.poll({}, files) == []
+    put_back(k1, 2 * 10 ** 6, BLOCKED)                              # blocked again from outside
+    assert t.poll({}, files) == []
+    put_back(k1, 3 * 10 ** 6, BLOCKED)
+    assert t.poll({}, files) == ['Mari']
     assert unblock({k1, k2}, db) == 2 and reads({k1, k2}, db) == {}
+    assert t.poll({}, files) == [] and block({k1, k2}, db) and t.poll({}, files) == []    # taken out, put back
     con.close()
     assert block({k1}, os.path.join(d, 'missing.db')) == {} and not os.path.exists(os.path.join(d, 'missing.db'))
+
+    # Roblox holding the file locked (Sober): read through a copy, see later writes, no block
+    hold = sqlite3.connect(db, isolation_level=None)
+    hold.execute('PRAGMA locking_mode=EXCLUSIVE')
+    hold.execute('PRAGMA journal_mode=WAL')
+    row = lambda key, atime: hold.execute('INSERT OR REPLACE INTO files (id, content, atime, category) VALUES (?, ?, ?, 11)',
+                                          (key, b'https://fts.rbxcdn.com/v2/sc7/' + mari.encode(), atime))
+    row(b'5', 5000)
+    t = Tracker(db, now_ms=4500)
+    assert t.poll({'Mari': {mari}}, files) == ['Mari'] and db in _COPY
+    assert block({k1}, db) == {} and unblock({k1}, db) == 0
+    row(b'5', 6000)
+    assert t.poll({'Mari': {mari}}, files) == ['Mari'] and t.poll({'Mari': {mari}}, files) == []
+    hold.close()
     print('selfcheck_ok')

@@ -1,4 +1,4 @@
-// Discord and server: webhook and server link (sent to the page only on Show). Send a test shows its real answer.
+// Discord and server settings. Secrets load only when Show is pressed.
 import { h, card, button, swap, enter, toast, api, text, toggle, number } from '../app.js';
 
 const COLOUR = { sending: 'var(--muted)', ok: 'var(--good)', bad: 'var(--bad)', wait: 'var(--muted)', off: 'var(--muted)' };
@@ -11,7 +11,7 @@ function field(id, label, input, hint, ...btns) {
     h('p', { class: 'hp dc-hp', text: hint })];
 }
 
-// Empty means unchanged, unless the user cleared a value Show filled in. Show fetches the saved value.
+// Empty means unchanged, unless the user cleared a value Show filled in.
 function secret(key, id, placeholder, set, hide) {
   const input = h('input', { class: 'in n', type: hide ? 'password' : 'text', spellcheck: 'false', autocomplete: 'off',
     style: 'width:100%;text-align:left' });
@@ -45,7 +45,7 @@ export default {
     const hook = secret('webhook_url', 'dc-hook', 'https://discord.com/api/webhooks/…', 'webhook_set', true);
     const link = text('private_server', { placeholder: 'https://www.roblox.com/share?code=…' });
     const test = button('Send a test', async () => {
-      await hook.save();                                    // save typed text first
+      await hook.save();
       el.want = await api.do('hook_test');
     });
 
@@ -58,7 +58,7 @@ export default {
       field('dc-hook', 'Discord webhook', hook.input, 'Gets biome and Eden pings', hook.eye, test),
       el.st,
       field('dc-server', 'Private server link', link, 'Used for reconnects and biome pings'),
-      toggle('fish_vip', 'VIP', "Turn off if you don't own VIP"),
+      toggle('fish_vip', 'VIP', "Only if you own the VIP pass (it walks faster). VIP+ alone doesn't count"),
       toggle('vip_plus', 'VIP+', 'Turn on if you own VIP+ (Auto Fischl buys its cards)'),
       toggle('walk_abyssal', 'Abyssal for walks', 'Wears Abyssal Hunter for the walks to Stella, Lime and Jake, then takes it off (VIP only)')));
 
@@ -81,7 +81,9 @@ export default {
         'Only these accounts can use the bot. Alerts go to the first one'),
       toggle('bot_stuck', 'Stuck alert', 'A ping with a picture and a Rejoin button when Roblox has not changed for this many minutes',
         number('bot_stuck_min', { width: 64, label: 'Stuck minutes' })),
-      h('p', { class: 'hp dc-hp', text: 'Invite it with Installation, Guild Install or User Install, scope applications.commands and bot.' })));
+      h('p', { class: 'hp dc-hp', text: 'To add it: Developer Portal, your app, Installation. User Install works anywhere, no server needed. '
+        + 'For a server, tick Guild Install, add the scopes applications.commands and bot, then open the Install Link '
+        + '(you need Manage Server there). Leave Requires OAuth2 Code Grant off on the Bot tab.' })));
   },
 
   tick(s) {

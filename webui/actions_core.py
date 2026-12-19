@@ -2,11 +2,12 @@
 import os
 
 import bgmode
+import plat
 from webui.settings import mod
 
 
 def pop_up(win):
-    """A tk Toplevel made for the hidden tk window (transient to it) shown in front of the web window."""
+    """Show a tk Toplevel in front of the web window."""
     if win is None or not win.winfo_exists():
         return
     win.wm_transient('')            # a transient follows its hidden master and never shows
@@ -27,11 +28,11 @@ def start(app, args):
     if not app.running:
         cfg, g = mod(app).game.load_settings(), mod(app).game
         if cfg.get('bg_on') is True and not g.deeplink(g.tidy_link(app.server.get())):
-            return {'running': False, 'link_needed': True}           # Background mode opens Roblox itself: the page asks
+            return {'running': False, 'link_needed': True}           # Background mode opens Roblox itself, so the page asks for the link
         who = bgmode.needs_password(cfg)
         if who:                     # Background mode needs it: the page asks once, then Start again
             return {'running': False, 'password_for': who}
-        app.start()                 # the tk Start button
+        later(app, app.start)       # the tk Start button; its first run can take a while (screen reader loads)
     return {'running': app.running}
 
 
@@ -69,7 +70,7 @@ def open_folder(app, args):
     if args.get('what') not in where:
         raise ValueError('what is logs or clips')
     os.makedirs(where[args['what']], exist_ok=True)
-    os.startfile(where[args['what']])
+    plat.open_path(where[args['what']])
     return True
 
 

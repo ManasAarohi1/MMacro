@@ -1,7 +1,6 @@
 # Ported from M.J.JARAM (https://github.com/ManasAarohi1/M.J.JARAM) by Jirach1, Cresqnt and Manas.
 # Licensed under the GNU Affero General Public License v3.0: see LICENSES/AGPL-3.0.md and NOTICE.
-"""Multi-account webhooks: many webhooks with chosen accounts and per-biome modes, merchant / player
-webhooks, one queue per webhook that waits out Discord's rate limits, and an hourly accounts report."""
+"""Webhooks for many accounts: per-biome modes, merchant and player posts, one rate-limited queue per webhook, and an hourly report."""
 import json
 import math
 import re
@@ -149,7 +148,7 @@ def _deliver(url, payload, files, on_error, on_ok, queued):
                 return fail('HTTP %d' % e.code)
         except TimeoutError:                        # Discord may have posted it: a resend could ping twice
             return fail('timed out')
-        except Exception as e:                      # network: try again
+        except Exception as e:
             if tries >= 2:
                 return fail(type(e).__name__)
         tries += 1
@@ -202,7 +201,7 @@ def mode_of(hook, name, rare):
 
 
 def event(app, kind, name, server, data):
-    """Every multi_scope event (see the snippet in App._alt_event). Never raises."""
+    """Handle one multi_scope event. Never raises."""
     try:
         _event(app, kind, name, server, data)
     except Exception as e:

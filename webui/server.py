@@ -1,9 +1,11 @@
-"""Local web UI: a small HTTP server on 127.0.0.1 for the page in webui/window.py's native window.
-Every touch of tk vars or App runs on the Tk thread (App's own _set(call=...) queue)."""
+"""Local web UI: a small HTTP server on 127.0.0.1 for the page in webui/window.py.
+Tk vars and App are only touched on the Tk thread, through App's _set(call=...) queue."""
+import gzip
 import importlib
 import json
 import os
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,6 +14,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import plat
 from webui import dialogs, settings
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -38,8 +41,8 @@ for _m in _plugins('actions'):
     ACTIONS.update(_m.ACTIONS)
 ACTIONS['dialog.answer'] = dialogs.answer
 LIVES = dict(zip(PLUGINS['live'], (m.live for m in _plugins('live'))))
-# Live parts each page reads (lab/test_live_keys.py checks this against the page scripts). core and background
-# always: the shell and Start read them. A page not listed here gets everything.
+# Live parts each page reads (checked by lab/test_live_keys.py). core and background are always read.
+# A page not listed here gets everything.
 PAGE_LIVES = {'': (), 'dashboard': ('items', 'fishing'), 'macro': ('macro',), 'fishing': ('fishing',),
               'items': ('items', 'fishing'), 'merchant': (), 'biomes': ('biomes',), 'credits': (), 'report': ('report',), 'discord': ('discord',),
               'accounts': ('macro', 'multi_launch', 'multi_admin', 'multi_windows', 'multi_cpu', 'multi_hooks', 'multi_sol',
@@ -64,14 +67,31 @@ def on_tk(app, fn, timeout=10.0):
     return box['v']
 
 
+_failed = set()
+
+
+def _part(app, name, fn, default):
+    """One setting or live block of the state. A part that fails is left out and logged once, so the page still loads."""
+    try:
+        return fn()
+    except Exception as e:
+        if name not in _failed:
+            _failed.add(name)
+            settings.mod(app).note('webui', 'ERROR state_failed part=%s type=%s msg="%s"' % (name, type(e).__name__, e))
+        return default
+
+
 def state(app, page=None):
     """Settings and the live data for `page` ('' = only what the shell needs, None = every page)."""
     cfg = settings.mod(app).game.load_settings()
-    out = {'settings': {k: '' if k in settings.SECRET else settings.get(app, k, cfg) for k in settings.SETTINGS}, 'live': {}}
+    out = {'settings': {k: '' if k in settings.SECRET else _part(app, k, lambda: settings.get(app, k, cfg), None)
+                        for k in settings.SETTINGS}, 'live': {},
+           'choices': {k: _part(app, 'choices_' + k, lambda: [list(c) for c in settings.alts(app)], [])
+                       for k, s in settings.SETTINGS.items() if s.get('choices') is settings.alts}}
     want = PAGE_LIVES.get(page) if page is not None else None
     for name, live in LIVES.items():
         if want is None or name in ('core', 'background') or name in want:
-            out['live'].update(live(app))
+            out['live'].update(_part(app, 'live_' + name, lambda: live(app), {}))
     return out
 
 
@@ -84,8 +104,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, code, body, kind='application/json'):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.server.seen = (self.server.seen[0] + 1, (self.server.seen[1] + ' ' + '%s=%s' % (urllib.parse.urlsplit(self.path).path, code))[-300:].strip())
+        # small answers: a network filter on some PCs (DPI bypass tools) stalls any connection past about 16 KB
+        packed = len(data) > 1024 and not kind.startswith('image/') and 'gzip' in (self.headers.get('Accept-Encoding') or '')
+        if packed:
+            data = gzip.compress(data, 6)
         self.send_response(code)
         self.send_header('Content-Type', kind)
+        if packed:
+            self.send_header('Content-Encoding', 'gzip')
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
@@ -108,11 +135,16 @@ class Handler(BaseHTTPRequestHandler):
         return isinstance(given, str) and secrets.compare_digest(given, self.server.token)
 
     def do_GET(self):
+        self.server.begun += 1
         if not self._allowed():
             return self._send(403, {'error': 'forbidden'})
         url = urllib.parse.urlsplit(self.path)
         if url.path.startswith('/api/'):
             return self._api(url.path, None, url.query)
+        if url.path == '/hello':        # the page says how far it got and what went wrong, for the log if it never loads
+            said = ''.join(c if c.isprintable() and c != '"' else ' ' for c in urllib.parse.unquote(url.query))[:200]
+            self.server.said = (self.server.said + ' | ' + said)[-600:]
+            return self._send(204, b'')
         if url.path in ('/', '/index.html'):
             if not self._token_ok(urllib.parse.parse_qs(url.query).get('t', [''])[0]):
                 return self._send(403, {'error': 'forbidden'})
@@ -133,6 +165,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, data, TYPES.get(os.path.splitext(path)[1].lower(), 'application/octet-stream'))
 
     def do_POST(self):
+        self.server.begun += 1
         if not self._allowed() or not self._token_ok(self.headers.get('X-Token')):     # before the body is read
             return self._send(403, {'error': 'forbidden'})
         try:
@@ -190,6 +223,8 @@ def serve(app):
     srv = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     srv.daemon_threads = True
     srv.app, srv.token, srv.ready = app, secrets.token_urlsafe(24), threading.Event()
+    srv.said, srv.begun = '', 0          # what the page reported; requests that arrived (more than answered = one hangs)
+    srv.seen = (0, '')                  # requests answered, and the last one: says how far a page that never loads got
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, 'http://127.0.0.1:%d/?t=%s' % (srv.server_port, srv.token)
 
@@ -200,6 +235,48 @@ def window_command(url):
         return [sys.executable, '--webui-window', url, str(os.getpid())]
     exe = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')
     return [exe if os.path.isfile(exe) else sys.executable, '-m', 'webui.window', url, str(os.getpid())]
+
+
+def browser_command(url):
+    """The page in a browser window of its own (no tabs, no address bar), for a PC without the web window's parts."""
+    for name in ('chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable', 'brave-browser', 'brave',
+                 'microsoft-edge', 'vivaldi'):
+        exe = shutil.which(name)
+        if exe:         # its own profile folder: the browser then stays one process that ends when the window closes
+            return [exe, '--app=' + url, '--user-data-dir=' + os.path.join(plat.data_dir(), 'browser'),
+                    '--no-first-run', '--no-default-browser-check', '--window-size=1140,760']
+    return None
+
+
+def flatpak_browser(url):
+    """The same window from a Chromium-kind browser installed as a Flatpak, or None."""
+    if not plat.LINUX or not shutil.which('flatpak'):
+        return None
+    for app in ('org.chromium.Chromium', 'com.google.Chrome', 'com.brave.Browser', 'com.microsoft.Edge', 'com.vivaldi.Vivaldi'):
+        for base in ('/var/lib/flatpak', os.path.expanduser('~/.local/share/flatpak')):
+            if os.path.isdir(os.path.join(base, 'app', app)):
+                return ['flatpak', 'run', app, '--app=' + url, '--window-size=1140,760']
+    return None
+
+
+def other_ways(url):
+    """Off Windows: more ways to show the page, tried in turn when the web window does not load it."""
+    if plat.WIN:
+        return
+    if plat.LINUX:      # the other kind of window, drawn without the graphics card
+        yield 'qt', window_command(url), dict(os.environ, MMACRO_WEBUI_GUI='qt', QTWEBENGINE_CHROMIUM_FLAGS='--no-proxy-server --disable-gpu')
+    cmd = browser_command(url)
+    if cmd:
+        yield 'browser', cmd, None
+    cmd = flatpak_browser(url)
+    if cmd:
+        yield 'flatpak browser', cmd, None
+    # Whatever browser is the default, from the package manager or a Flatpak. Python's own opener knows xdg-open,
+    # gio and the usual browser names, so it also works on a desktop without xdg-open.
+    yield 'default browser', [sys.executable, '-m', 'webbrowser', url] if plat.LINUX else ['/usr/bin/open', url], None
+
+
+HANDED = ('flatpak browser', 'default browser')     # these only hand the page to a browser and end: no window to watch
 
 
 def unblock(base):
@@ -223,12 +300,12 @@ def launch(app):
         err = tempfile.TemporaryFile()
         proc = subprocess.Popen(window_command(url), cwd=os.path.dirname(HERE),
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
-                                creationflags=0x08000000)       # no console window
+                                creationflags=0x08000000 if plat.WIN else 0)       # no console window
     except Exception as e:
         m.note('webui', 'WARN webui_off reason="%s: %s" ui=tk' % (type(e).__name__, e))
         return None
     app.root.withdraw()
-    app.webui, srv.proc = srv, proc
+    app.webui, srv.proc, srv.url = srv, proc, url
     dialogs.install(app)                # tk boxes would open hidden and hold the app
     m.note('webui', 'webui_started port=%d pid=%d' % (srv.server_port, proc.pid))
     threading.Thread(target=_watch, args=(app, srv, proc, err), daemon=True).start()
@@ -250,8 +327,8 @@ def end_window(proc):
 def _tail(err):
     try:
         err.seek(0)
-        lines = err.read().decode('utf-8', 'replace').strip().splitlines()
-        return (lines[-1] if lines else '')[:300].replace('"', "'")
+        lines = [line.strip() for line in err.read().decode('utf-8', 'replace').splitlines() if line.strip()]
+        return ' | '.join(lines[-3:])[-400:].replace('"', "'")
     except Exception:
         return ''
 
@@ -259,16 +336,50 @@ def _tail(err):
 def _watch(app, srv, proc, err):
     m = settings.mod(app)
     end = time.monotonic() + READY_S
+    ways, way = other_ways(srv.url), 'window'
     while not srv.ready.wait(0.25):
-        if proc.poll() is not None or time.monotonic() > end:
-            why = 'window exited code=%s' % proc.returncode if proc.poll() is not None else 'page never loaded'
-            m.note('webui', 'WARN webui_off reason="%s" detail="%s" ui=tk' % (why, _tail(err)))
+        gone = proc.poll() is not None and way not in HANDED
+        if gone or time.monotonic() > end:
+            why = 'window exited code=%s' % proc.returncode if gone else 'page never loaded'
+            try:
+                busy = 'no' if on_tk(app, lambda: True, 2) else '?'
+            except Exception as e:
+                busy = type(e).__name__
+            stalled = '/app.js=200' in srv.seen[1] and 'script started' not in srv.said
+            detail = '%s | arrived=%d requests=%d trail=%s app_busy=%s page_said=%s' % ((_tail(err), srv.begun) + srv.seen + (busy, srv.said.strip(' |') or 'nothing'))
+            if stalled:                 # sent in full, never ran: seen with a DPI bypass tool (zapret, nfqws) filtering this PC's own traffic
+                detail += ' hint=the page was sent but did not arrive whole. A network filter on this PC may be holding up local connections: leave 127.0.0.1 out of it'
+            srv.seen, srv.said = (srv.seen[0], ''), ''
             end_window(proc)
-            srv.shutdown()
-            dialogs.uninstall()
-            app.webui = None
-            app._set(call=app.root.deiconify)
-            return
+            for way, cmd, env in ways:
+                try:
+                    err.seek(0)
+                    err.truncate()
+                    proc = srv.proc = subprocess.Popen(cmd, cwd=os.path.dirname(HERE), env=env, stdin=subprocess.DEVNULL,
+                                                       stdout=subprocess.DEVNULL, stderr=err)
+                except OSError:
+                    continue
+                m.note('webui', 'WARN webui_window_off reason="%s" detail="%s" ui=%s' % (why, detail, way.replace(' ', '_')))
+                print('MMacro: FALLBACK in use. The window before this one did not work (%s: %s). Trying: %s.'
+                      % (why, detail, way), flush=True)
+                end = time.monotonic() + READY_S
+                break
+            else:
+                m.note('webui', 'WARN webui_off reason="%s" detail="%s" ui=tk' % (why, detail))
+                if not plat.WIN:
+                    print('MMacro: FALLBACK in use. The web window did not work (%s: %s), so MMacro shows its plainer window.'
+                          % (why, detail), flush=True)
+                srv.shutdown()
+                dialogs.uninstall()
+                app.webui = None
+                app._set(call=app.root.deiconify)
+                return
+    if way != 'window':
+        m.note('webui', 'webui_shown ui=%s' % way.replace(' ', '_'))
+    if way in HANDED:
+        print('MMacro is open in your web browser: %s\nIf you close that tab, open the link again. '
+              'To quit MMacro, close this terminal window.' % srv.url, flush=True)
+        return
     code = proc.wait()
     m.note('webui', 'webui_window_closed code=%s detail="%s"' % (code, _tail(err) if code else ''))
     if app.running:                     # crashed mid-run: stop first, as the tk X would

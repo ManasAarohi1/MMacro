@@ -1,5 +1,6 @@
 """Everything that touches Roblox: settings, its log, keys, mouse, screen, rejoining and menus."""
 import atexit
+import codecs
 import ctypes
 import datetime
 import difflib
@@ -16,20 +17,31 @@ import subprocess
 import sys
 import threading
 import time
-import winreg
 from ctypes import wintypes
 from time import sleep as _sleep
 
 import numpy as np
 import psutil
-from mousekey import MouseKey
 from PIL import Image, ImageGrab
-from pynput.keyboard import Controller as KeyboardController, Key, KeyCode
+
+try:
+    import winreg
+except ImportError:
+    winreg = None
+import plat      # after winreg
+try:
+    from pynput.keyboard import Controller as KeyboardController, Key, KeyCode
+except Exception:       # no screen to type on
+    if plat.WIN:
+        raise
+    KeyboardController = Key = KeyCode = None
+if plat.WIN:
+    from mousekey import MouseKey
 
 ABORT = False            # set by Stop
 
 # ================================================================ settings
-APP_DIR = os.path.join(os.getenv("LOCALAPPDATA") or os.path.expanduser("~"), "MMacro")
+APP_DIR = plat.data_dir()
 CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 HISTORY_FILE = os.path.join(APP_DIR, "history.jsonl")
 DEFAULTS = {
@@ -145,13 +157,13 @@ def shot_png():
 
 
 # ================================================================ Roblox's log
-LOG_DIR = os.path.join(os.getenv("LOCALAPPDATA") or os.path.expanduser("~"), "Roblox", "logs")
+LOG_DIR = plat.roblox_logs()
 RPC_MARKER = "[BloxstrapRPC]"
 _decoder = json.JSONDecoder()
 
 
 def _presence(line):
-    """The `data` of a SetRichPresence RPC line, or None."""
+    """The data of a presence line from the log, or None."""
     at = line.find(RPC_MARKER)
     if at < 0:
         return None
@@ -174,7 +186,7 @@ def biome_from_line(line):
 
 
 def aura_from_line(line):
-    """The equipped aura (`Equipped "X"` or bare `Equipped _None_`), or None."""
+    """The equipped aura's name from a presence line, or None."""
     data = _presence(line)
     state = data.get("state") if data else None
     m = re.match(r'\s*Equipped\s+(?:"(.*)"|(\S+))\s*$', state) if isinstance(state, str) else None
@@ -192,9 +204,23 @@ def time_from_line(line):
     return stamp.replace(tzinfo=datetime.timezone.utc).timestamp()
 
 
-TRAY_MARK = b"AppState/TrayMode"    # tray icon's own player log
-GAME_MARK = b"! Joining game"       # tray games keep using it
+TRAY_MARK = b"AppState/TrayMode"    # the tray icon's own log
+GAME_MARK = b"! Joining game"       # tray launches write this too
 _tray = {}                          # path -> False (game log) or bytes read
+
+
+def _find_in(path, start, marks):
+    """Reads a log from `start` in parts (a log can grow to gigabytes): (True, 0) once a mark shows, else
+    (False, bytes read)."""
+    with open(path, 'rb') as f:
+        f.seek(max(0, start - 64))
+        while True:
+            data = f.read(1 << 20)
+            if any(m in data for m in marks):
+                return True, 0
+            if len(data) < 1 << 20:
+                return False, f.tell()
+            f.seek(-64, 1)
 
 
 def tray_log(path):
@@ -211,9 +237,8 @@ def tray_log(path):
                         _tray[path] = False
                     return False                        # too short to tell yet
                 seen = 0
-            f.seek(max(0, seen - len(GAME_MARK)))
-            data = f.read()
-            _tray[path] = False if GAME_MARK in data else f.tell()
+        found, at = _find_in(path, seen, (GAME_MARK,))
+        _tray[path] = False if found else at
     except OSError:
         return False
     return _tray[path] is not False
@@ -302,10 +327,8 @@ def joined_log(path):
     if seen is True:
         return True
     try:
-        with open(path, "rb") as f:
-            f.seek(max(0, seen - 64))
-            data = f.read()
-            _joined[path] = any(k.encode() in data for k in JOINED) or f.tell()
+        found, at = _find_in(path, seen, [k.encode() for k in JOINED])
+        _joined[path] = found or at
     except OSError:
         return False
     return _joined[path] is True
@@ -341,7 +364,7 @@ def follow(stop, log_dir=LOG_DIR, poll=1.0):
                         if handle:
                             handle.close()
                         path, handle = latest, new
-                        if path in sizes:               # seen: resume
+                        if path in sizes:
                             handle.seek(min(sizes[path], _stat(path, "st_size")))
                         else:                           # new: read all (merchant on join)
                             handle.seek(0, os.SEEK_END if _stat(path, "st_ctime") < began else os.SEEK_SET)
@@ -361,7 +384,7 @@ def follow(stop, log_dir=LOG_DIR, poll=1.0):
             handle.close()
 
 
-# ================================================================ window, keys and mouse
+# window, keys and mouse
 STEP_DELAY = 0.06
 SETTLE_S = 0.3
 PACE = 1.0               # PC speed: 0.6 fast to 2 potato
@@ -369,7 +392,7 @@ MOUSE_PACE = 1.0         # mouse travel scale
 WAIT_FLOOR = 0.6         # shorter waits miss late drawing
 LIMIT = 1.0              # show-wait scale, never under 1
 
-u32 = ctypes.WinDLL('user32', use_last_error=True)
+u32 = ctypes.WinDLL('user32', use_last_error=True) if plat.WIN else None
 KEYUP, SCANCODE = 0x0002, 0x0008
 VK = {'w': 0x57, 'a': 0x41, 's': 0x53, 'd': 0x44, 'q': 0x51, 'e': 0x45, 'f': 0x46,
       ' ': 0x20, 'shift': 0xA0, 'ctrl': 0xA2, 'r': 0x52, 'enter': 0x0D, 'esc': 0x1B,
@@ -396,15 +419,16 @@ class IN(ctypes.Structure):
     _fields_ = [("type", wintypes.DWORD), ("u", _U)]
 
 
-u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.c_void_p]
-u32.GetWindowThreadProcessId.restype = wintypes.DWORD
-u32.GetForegroundWindow.restype = wintypes.HWND     # match mousekey's handles
-u32.GetKeyboardLayout.argtypes = [wintypes.DWORD]
-u32.GetKeyboardLayout.restype = wintypes.HKL
-u32.MapVirtualKeyExW.argtypes = [wintypes.UINT, wintypes.UINT, wintypes.HKL]
-u32.MapVirtualKeyExW.restype = wintypes.UINT
-u32.VkKeyScanExW.argtypes = [wintypes.WCHAR, wintypes.HKL]
-u32.VkKeyScanExW.restype = ctypes.c_short
+if plat.WIN:
+    u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.c_void_p]
+    u32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    u32.GetForegroundWindow.restype = wintypes.HWND     # match mousekey's handles
+    u32.GetKeyboardLayout.argtypes = [wintypes.DWORD]
+    u32.GetKeyboardLayout.restype = wintypes.HKL
+    u32.MapVirtualKeyExW.argtypes = [wintypes.UINT, wintypes.UINT, wintypes.HKL]
+    u32.MapVirtualKeyExW.restype = wintypes.UINT
+    u32.VkKeyScanExW.argtypes = [wintypes.WCHAR, wintypes.HKL]
+    u32.VkKeyScanExW.restype = ctypes.c_short
 
 
 class NotFocused(RuntimeError):
@@ -416,7 +440,7 @@ def paced(s):
 
 
 def held(s):
-    """For the game's own animations: never shorter than Normal."""
+    """For animations on screen: never shorter than normal."""
     _sleep(s * LIMIT)
 
 
@@ -433,8 +457,8 @@ def fresh_session():
     _said_refused = False
 
 
-kb = KeyboardController()
-mkey = MouseKey()
+kb = KeyboardController() if KeyboardController else None
+mkey = MouseKey() if plat.WIN else None
 
 
 def _layout():
@@ -642,8 +666,46 @@ def move_to(x, y, settle=MOVE_DELAY_S):
     return ok
 
 
+ROLL_KEEP_OFF = (0.30, 0.62, 0.70, 0.92)    # a rolled aura's Equip and Delete, and the warning they open
+_said_roll = False
+_roll_seen = [-1.0, False]          # when last looked, and whether the buttons showed
+
+
+def roll_choice(rgb):
+    """A rolled aura waits with its blue Equip and red Delete buttons (rgb: the band under the aura's name)."""
+    a = rgb.astype(np.int16)
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    blue = (b > 200) & (abs(r - 106) < 45) & (abs(g - 173) < 45)
+    red = (r > 200) & (abs(g - 90) < 45) & (abs(b - 93) < 45)
+    half, need = a.shape[1] // 2, 0.003 * a.shape[0] * a.shape[1] / 2
+    return blue[:, :half].sum() > need and red[:, half:].sum() > need
+
+
+def roll_in_way():
+    """The pointer is on a rolled aura's Equip/Delete (or the warning they open): a click there could swap or
+    delete an aura, so no click goes there."""
+    global _said_roll
+    l, t, r, b = client_box(ROLL_KEEP_OFF)
+    x, y = cursor()
+    if not (l <= x < r and t <= y < b):
+        return False
+    now = time.monotonic()
+    if now - _roll_seen[0] > 0.5:                   # look at most every 0.5 s, so fast reel clicks aren't slowed
+        _roll_seen[:] = [now, roll_choice(grab(client_box((0.30, 0.80, 0.70, 0.90))))]
+    if not _roll_seen[1]:
+        _said_roll = False
+        return False
+    if not _said_roll:
+        _said_roll = True
+        print('WARN click_refused reason="a rolled aura waits for Equip or Delete: pick one yourself"')
+    return True
+
+
 def button(name, down):
-    """Press or release a mouse button; presses carry the position, releases don't (camera drags)."""
+    """Press or release a mouse button; presses carry the position, releases don't (camera drags).
+    A left press over a rolled aura's Equip/Delete is never sent."""
+    if down and name == 'left' and roll_in_way():
+        return False
     if u32.GetSystemMetrics(23):                   # left-handed mouse
         name = {'left': 'right', 'right': 'left'}.get(name, name)
     if not down:
@@ -721,7 +783,7 @@ def _client(hwnd):
 
 
 def dpi(hwnd):
-    """Display scale Roblox draws at (1 if Windows stretches it): it lays out at client / this."""
+    """Display scale Roblox draws at (1 if Windows stretches it). Roblox lays out at client / this."""
     try:
         return (u32.GetDpiForWindow(wintypes.HWND(hwnd)) or 96) / 96
     except (AttributeError, ctypes.ArgumentError):
@@ -823,10 +885,14 @@ def user_idle_s():
 
 
 def force_foreground(hwnd):
-    """Bring hwnd to the front. Never AttachThreadInput: it can freeze both programs."""
+    """Bring hwnd to the front. Never use AttachThreadInput: it can freeze both programs."""
     user32 = ctypes.windll.user32
     if user32.IsIconic(hwnd):
         user32.ShowWindow(hwnd, 9)
+    user32.SetForegroundWindow(hwnd)
+    if foreground_hwnd() == hwnd:
+        return True
+    mask_win()                                      # Windows lets the program that sent the last key take the front
     user32.SetForegroundWindow(hwnd)
     if foreground_hwnd() == hwnd:
         return True
@@ -1119,18 +1185,38 @@ def glide(x, y, settle=MOVE_DELAY_S, travel=GLIDE_S):
         move_to(int(round(px)), int(round(py)), settle=settle if last else step * random.uniform(0.8, 1.2))
 
 
+INPUT_WAIT_S = 2.0
+
+
+def input_ready():
+    """Wait while Windows refuses the mouse (a minimised Remote Desktop, a locked screen). False if stopped first."""
+    said = False
+    while not move_to(*cursor(), settle=0):
+        if stopped():
+            return False
+        if not said:
+            said = True
+            print('WARN input_blocked hint="keep the Remote Desktop window open (not minimised) and the screen unlocked"')
+        time.sleep(INPUT_WAIT_S)
+    if said:
+        print('input_back')
+    return True
+
+
 def click(x, y, park=True, settle=MOVE_DELAY_S, travel=GLIDE_S):
     """Focus Roblox, glide there, click. Nothing is sent if Roblox won't come forward."""
-    if take_foreground() is None:
+    if take_foreground() is None or not input_ready():
         return False
     glide(x, y, settle, travel)                                   # button needs the hover
     if not button('left', True):
         return False
     time.sleep(0.03 * LIMIT)
     button('left', False)
-    if park:
+    if park:                                                      # off the button, inside Roblox (not the taskbar)
         time.sleep(0.1 * LIMIT)
-        glide(int(x + random.uniform(-40, 40)), int(y + random.uniform(140, 200)))
+        l, t, r, b = client_box((0.0, 0.0, 1.0, 1.0))
+        dy = random.uniform(140, 200)
+        glide(min(max(int(x + random.uniform(-40, 40)), l), r - 1), int(y + dy if y + dy < b else max(t, y - dy)))
     return True
 
 
@@ -1196,20 +1282,22 @@ BUILT_IN = {'play': 'loadingPlayButton', 'collection': 'mainInterfaceCollection'
             'slot2': 'inventoryInvItem[1,2]', 'use': 'inventoryUseButton', 'aura_storage': 'mainInterfaceAuraStorage'}
 PLAY_PRESSES = 2
 SKIP_LOADING = True     # click through the loading screen (the middle of the window) instead of waiting it out
-SKIP_S = 90.0           # ...for at most this long after the join: a client that never logs its aura is in game by then
+SKIP_S = 90.0           # ...for at most this long after the join; by then the player is in game
 SKIP_EVERY_S = 0.5
 PLAY_RETRY_S = 8.0      # title screen up but Play not seen: the calibrated Play spot this often, never faster
 PLAY_SETTLE_S = 5.0
 PLAY_AFTER_S = 45.0     # after opening the server
 CLOSED_SETTLE_S = 2.0
 PLAY_BOX = (0.0, 0.72, 0.4, 1.0)
-PLAY_RGB = (0x7e, 0xff, 0x91)
-PLAY_TOL = 30                        # red/blue drift
+PLAY_RGBS = ((0x7e, 0xff, 0x91), (0x5e, 0x7b, 0xfb))   # the two Play button colours
+PLAY_TOL = 30                        # drift of the other two channels
+PLAY_MIN = 0.8                       # dimmest Play, of full brightness
 LOST = ('Lost connection with reason', 'Client has been disconnected with reason',
         'Disconnection Notification', 'ID_CONNECTION_LOST', 'leaveUGCGameInternal')
 JOINED = ('Connection accepted from', 'Replicator created for player')
 GAME_OUTPUT = '[FLog::Creator'
 FROZEN = 'frozen'
+ASKED = 'rejoin asked from Discord'     # closes Roblox and reopens, no wait
 REJOIN_GRACE_S = 30.0   # let the game rejoin first
 def tidy_link(text):
     """Cut a pasted link's code where it stops ('...136155Roblox' has a word stuck on)."""
@@ -1247,6 +1335,9 @@ def _lost_reason(line):
     return (m.group(1) if m else line.strip())[-120:]
 
 
+READ_PART = 4 << 20       # log bytes read at a time
+
+
 class Watch:
     """Follows the newest client log. `state` is 'joined', 'lost' or None."""
 
@@ -1277,7 +1368,7 @@ class Watch:
         if moved_on(newest, self.path, self.joined):
             if self.path is not None:
                 self.dropped = 'the client started again'
-            old = self.path is None               # first log: old drops are history
+            old = self.path is None               # first log: drops before it don't count
             self.path, self.pos, self.tail, self.joined = newest, 0, '', False
             self.state, self.why = None, ''
             self.aura, self.in_menu = None, False
@@ -1291,33 +1382,34 @@ class Watch:
             if size < self.pos:
                 self.pos, self.tail = 0, ''
             if size > self.pos:
+                self.grew = self.grew or self.pos > 0
+                self.fresh = time.monotonic()
+                text = codecs.getincrementaldecoder('utf-8')('replace')
                 with open(self.path, 'rb') as f:
                     f.seek(self.pos)
-                    data = f.read()
-                    self.grew = self.grew or self.pos > 0
-                    self.pos = f.tell()
-                self.fresh = time.monotonic()
-                lines = (self.tail + data.decode('utf-8', 'replace')).split('\n')
-                self.tail = lines.pop()
-                for line in lines:
-                    if RPC_MARKER in line:
-                        aura = aura_from_line(line)
-                        if aura is not None:            # _None_ = nothing equipped
-                            self.in_menu = False
-                        elif 'In Main Menu' in line:
-                            self.in_menu = True
-                            self.menu_at = time_from_line(line) or now
-                        if aura is not None and aura != self.aura:
-                            self.aura = aura
-                    if GAME_OUTPUT in line:         # skip the game's own lines
-                        continue
-                    if any(k in line for k in LOST):
-                        if self.state != 'lost':
-                            self.state, self.why = 'lost', _lost_reason(line)
-                        if not old:
-                            self.dropped = self.why
-                    elif any(k in line for k in JOINED):
-                        self.state, self.why, self.joined = 'joined', '', True
+                    for data in iter(lambda: f.read(READ_PART), b''):     # in parts: a log can be gigabytes
+                        self.pos = f.tell()
+                        lines = (self.tail + text.decode(data)).split('\n')
+                        self.tail = lines.pop()
+                        for line in lines:
+                            if RPC_MARKER in line:
+                                aura = aura_from_line(line)
+                                if aura is not None:            # _None_ = nothing equipped
+                                    self.in_menu = False
+                                elif 'In Main Menu' in line:
+                                    self.in_menu = True
+                                    self.menu_at = time_from_line(line) or now
+                                if aura is not None and aura != self.aura:
+                                    self.aura = aura
+                            if GAME_OUTPUT in line:
+                                continue
+                            if any(k in line for k in LOST):
+                                if self.state != 'lost':
+                                    self.state, self.why = 'lost', _lost_reason(line)
+                                if not old:
+                                    self.dropped = self.why
+                            elif any(k in line for k in JOINED):
+                                self.state, self.why, self.joined = 'joined', '', True
         except OSError:
             pass
         return self.state
@@ -1339,9 +1431,9 @@ class Watch:
             why, self.dropped = self.dropped, None
             return 'disconnected (%s) and came back by itself' % why
         if self.path and self.quiet_for() > quiet_s:
-            if self.grew and newest_log(self.log_dir) == self.path:     # another log written since: another Roblox
+            if self.grew and newest_log(self.log_dir) == self.path:     # no other log written since: the game is stuck
                 return '%s: no new Roblox log lines for %d minutes' % (FROZEN, quiet_s // 60)
-            if not self.told_idle:              # a log this client never writes, not a frozen game
+            if not self.told_idle:              # some clients never write a log, so this is not a freeze
                 self.told_idle = True
                 print('WARN roblox_log_not_written file="%s" last_write_s=%d action=not_frozen'
                       % (os.path.basename(self.path), _log_age(self.path)))
@@ -1396,23 +1488,35 @@ def roblox_gone():
     return not roblox_running() and time.monotonic() - _window_seen > GONE_S
 
 
-def play_mask(rgb):
-    """Play-green (#7eff91) pixels, down to about 60% brightness."""
+def play_mask(rgb, ref=PLAY_RGBS[0]):
+    """Pixels of Play's colour `ref`, down to PLAY_MIN brightness."""
     a = rgb.astype(np.int32)
-    g = a[..., 1]
-    k = g / 255.0
-    return ((g >= 150) & (np.abs(a[..., 0] - PLAY_RGB[0] * k) <= PLAY_TOL)
-            & (np.abs(a[..., 2] - PLAY_RGB[2] * k) <= PLAY_TOL))
+    i = int(np.argmax(ref))
+    v = a[..., i]
+    k = v / float(ref[i])
+    m = v >= PLAY_MIN * ref[i]
+    for j in range(3):
+        if j != i:
+            m &= np.abs(a[..., j] - ref[j] * k) <= PLAY_TOL
+    return m
 
 
 def find_play():
-    """Play button centre on the title screen, or None; on Play's box with little green above (grass is green too)."""
+    """Play button centre on the title screen, or None. Green grass above the button does not count."""
     import points
     button = points.box('loadingPlayButton')
     if button is None:
         return None
     box = client_box(PLAY_BOX)
-    mask = play_mask(grab(box))
+    rgb = grab(box)
+    for ref in PLAY_RGBS:
+        at = _play_at(play_mask(rgb, ref), box, button)
+        if at:
+            return at
+    return None
+
+
+def _play_at(mask, box, button):
     found = _group(mask, (box[0], box[1]), 8, 40, max(20, 150 * area_scale()))
     if not found:
         return None
@@ -1484,8 +1588,11 @@ def press_play(watch, stop=lambda: False, say=lambda m: None, timeout=90.0, play
             say('play_press spot=seen x=%d y=%d attempt=%d/%d' % (at[0], at[1], presses + 1, PLAY_PRESSES))
             click(*at)
             presses += 1
-            time.sleep(PLAY_SETTLE_S)
-            if find_play() is None:
+            settle, misses = time.monotonic() + PLAY_SETTLE_S, 0
+            while misses < 2 and time.monotonic() < settle:        # gone twice in a row: a pressed look can blink it
+                time.sleep(0.5)
+                misses = misses + 1 if find_play() is None else 0
+            if misses >= 2 or find_play() is None:
                 return True
             continue
         else:
@@ -1599,7 +1706,7 @@ def browser_windows():
 
 
 TAB_WAIT_S = 6.0
-MORE_TABS = 10           # earlier launches' copies to close
+MORE_TABS = 10           # older copies of the page to close
 
 
 def opened_tab(before, wait=TAB_WAIT_S):
@@ -1661,7 +1768,7 @@ def came_back(log_dir, stop, wait):
 
 def player_command(scheme):
     """Desktop Roblox's command for this scheme, else the newest RobloxPlayerBeta.exe; None if only the Store one."""
-    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):     # an install for every user is in the second
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):     # the second hive holds an install for every user
         try:
             with winreg.OpenKey(hive, r'Software\Classes\%s\shell\open\command' % scheme) as k:
                 command = winreg.QueryValueEx(k, '')[0]
@@ -1676,6 +1783,10 @@ def player_command(scheme):
               os.environ.get('ProgramFiles(x86)'), os.environ.get('ProgramFiles')):
         if d:
             found += glob.glob(os.path.join(glob.escape(d), 'Roblox', 'Versions', '*', 'RobloxPlayerBeta.exe'))
+    if not found:                                       # installed somewhere else: a running one says where
+        for p in psutil.process_iter(['name', 'exe']):
+            if (p.info['name'] or '').lower() == 'robloxplayerbeta.exe' and p.info['exe']:
+                found.append(p.info['exe'])
     try:
         return '"%s" %%1' % max(found, key=os.path.getmtime) if found else None
     except OSError:
@@ -1729,7 +1840,7 @@ def rejoin(link, say=lambda m: None, stop=lambda: False, log_dir=None, browser=F
             return False
         time.sleep(CLOSED_SETTLE_S)
     watch = Watch(log_dir)
-    watch.poll()        # skip history
+    watch.poll()        # skip old log lines
     watch.state, watch.why, watch.aura, watch.in_menu = None, '', None, False
     if stop():
         return False
@@ -1822,31 +1933,26 @@ def stopped():
 
 
 def type_char(ch, hold=0.03):
-    """Type one character via Roblox's layout, or as a unicode event when no key makes it."""
+    """Type one character as itself: a dead key, IME or odd layout can't change it."""
     wait_for_front()
-    r = u32.VkKeyScanExW(ch, _layout())
-    vk, mods = r & 0xFF, (r >> 8) & 0xFF
-    if r == -1 or mods & ~1:                    # no plain key: send unicode
-        for flags in (0x0004, 0x0004 | KEYUP):  # KEYEVENTF_UNICODE
-            inp = IN(type=1, ki=KI(wVk=0, wScan=ord(ch), dwFlags=flags, time=0, dwExtraInfo=0))
-            if not u32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp)):
-                raise ctypes.WinError(ctypes.get_last_error())
-            paced(hold)
-        return
-    if mods & 1:
-        _send(0x10, 0, 0x2A)
-    try:
-        _send(vk, 0)
+    for flags in (0x0004, 0x0004 | KEYUP):      # KEYEVENTF_UNICODE
+        inp = IN(type=1, ki=KI(wVk=0, wScan=ord(ch), dwFlags=flags, time=0, dwExtraInfo=0))
+        if not u32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp)):
+            raise ctypes.WinError(ctypes.get_last_error())
         paced(hold)
-        _send(vk, KEYUP)
-    finally:
-        if mods & 1:
-            _send(0x10, KEYUP, 0x2A)
 
 
 def type_term(term, clear=True):
     """Put `term` in the focused box: pasted (the user's clipboard put back), typed if the clipboard can't be had."""
     paste_term(term, clear)
+
+
+def wipe(n, hold=0.01):
+    """n Backspace then n Delete, as the caret may be mid-text. If Delete is the player's clip key, End then 2n Backspace, since each Delete would save a clip."""
+    cfg = load_settings()
+    clip = cfg.get('clip_key_on') and str(cfg.get('clip_keys') or '').strip().lower() in ('delete', 'del')
+    for key in [Key.end] + [Key.backspace] * 2 * n if clip else [Key.backspace] * n + [Key.delete] * n:
+        tap(key, hold=hold, gap=hold)
 
 
 def _type_keys(term, clear=True):
@@ -1857,16 +1963,15 @@ def _type_keys(term, clear=True):
         finally:
             up('ctrl')
         tap(Key.backspace, hold=0.01, gap=0.01)
-    for key in (Key.backspace, Key.delete) if clear else ():     # caret may be mid-text
-        for _ in range(CLEAR_TAPS):
-            tap(key, hold=0.01, gap=0.01)
+    if clear:
+        wipe(CLEAR_TAPS)
     for ch in term:
         type_char(ch)
         paced(STEP_DELAY)
 
 
-k32 = ctypes.WinDLL('kernel32', use_last_error=True)
-for _f, _a, _r in ((u32.GetClipboardData, [wintypes.UINT], ctypes.c_void_p),
+k32 = ctypes.WinDLL('kernel32', use_last_error=True) if plat.WIN else None
+for _f, _a, _r in () if not plat.WIN else ((u32.GetClipboardData, [wintypes.UINT], ctypes.c_void_p),
                    (u32.SetClipboardData, [wintypes.UINT, ctypes.c_void_p], ctypes.c_void_p),
                    (u32.EnumClipboardFormats, [wintypes.UINT], wintypes.UINT),
                    (k32.GlobalAlloc, [wintypes.UINT, ctypes.c_size_t], ctypes.c_void_p),
@@ -1875,7 +1980,7 @@ for _f, _a, _r in ((u32.GetClipboardData, [wintypes.UINT], ctypes.c_void_p),
                    (k32.GlobalSize, [ctypes.c_void_p], ctypes.c_size_t)):
     _f.argtypes, _f.restype = _a, _r
 CLIP_HANDLES = {2, 3, 9, 14, 0x80, 0x82, 0x83, 0x8E} | set(range(0x300, 0x400))   # GDI handles: skipped
-CLIP_PRIVATE = u32.RegisterClipboardFormatW('ExcludeClipboardContentFromMonitorProcessing')  # kept out of Win+V
+CLIP_PRIVATE = plat.WIN and u32.RegisterClipboardFormatW('ExcludeClipboardContentFromMonitorProcessing')  # kept out of Win+V
 
 
 def _clip_open():
@@ -1930,7 +2035,7 @@ def _clip_set(items):
 
 
 def exact(name):
-    """Search text that finds only `name`: ^ and $ pin both ends, symbols typed as themselves ([ ] as any)."""
+    """Search text that finds only `name`: ^ and $ pin both ends; [ ] match any character, other symbols are literal."""
     s = re.sub(r'[()%.+*?^$-]', lambda m: '%' + m.group(), name.lower())
     return '^' + re.sub(r'[\[\]]', '.', s) + '$'
 
@@ -1939,14 +2044,14 @@ FOLD = str.maketrans('aq0l1|!5', 'oooiiiis')
 
 
 def fold(text):
-    """Screen-read text with the font's look-alikes made one: lower case, no spaces or marks, a/q/0 as o,
+    """Screen-read text with look-alike letters made one: lower case, no spaces or marks, a/q/0 as o,
     l/1/|/! as i, 5 as s, rn as m, vv as w."""
     s = (text or '').lower().replace('rn', 'm').replace('vv', 'w').translate(FOLD)
     return re.sub(r'[^a-z0-9]', '', s)
 
 
 def fuzzy_has(text, word, cutoff=0.8):
-    """Does `word` show in screen-read `text`: exactly once folded, or (5+ letters) as a close stretch of it."""
+    """Does `word` show in screen-read `text`? For 5+ letters a close stretch counts too."""
     t, w = fold(text), fold(word)
     if not w or w in t:
         return bool(w)
@@ -1973,14 +2078,14 @@ def landed(read, term):
 
 
 def name_is(read, term):
-    """Is a screen-read item name `term`, whole? Look-alikes and spaces don't count, one odd letter may;
-    a longer or shorter name (II for I, One-time ...) never passes."""
+    """Is a screen-read item name `term`? Look-alikes and spaces don't count, one odd letter may.
+    Longer or shorter names never pass (II is not I)."""
     a, b = fold(read), fold(term)
     return bool(b) and len(a) == len(b) and sum(x != y for x, y in zip(a, b)) <= (len(b) >= 8)
 
 
 def paste_term(term, clear=True):
-    """Clear the focused box and paste `term`, restoring the clipboard; typed if the clipboard can't be had."""
+    """Clear the focused box and paste `term`, restoring the clipboard; types it if the clipboard is unavailable."""
     saved = _clip_try(_clip_save)
     if saved is None or not _clip_try(_clip_set, [(13, (term + '\0').encode('utf-16-le')), (CLIP_PRIVATE, b'\0')]):
         return _type_keys(term, clear)
@@ -1991,8 +2096,7 @@ def paste_term(term, clear=True):
                 tap('a', hold=0.01, gap=0.01)
             finally:
                 up('ctrl')
-            for key in [Key.backspace] * (PASTE_CLEAR + 1) + [Key.delete] * PASTE_CLEAR:   # if Ctrl+A isn't taken
-                tap(key, hold=0.005, gap=0.005)
+            wipe(PASTE_CLEAR + 1, 0.005)                # if Ctrl+A isn't taken
         down('ctrl')
         try:
             tap('v', hold=0.01, gap=0.01)
@@ -2016,8 +2120,22 @@ def _clip_try(fn, *a):
     return out[0] if out else None
 
 
+def memory_mb():
+    """(MMacro, its child windows) memory in MB, as Task Manager's Commit size: what a leak would grow."""
+    def mb(p):
+        try:
+            m = p.memory_info()
+            return getattr(m, 'private', m.rss) / 2 ** 20
+        except psutil.Error:
+            return 0
+    me = psutil.Process()
+    return mb(me), sum(map(mb, me.children(recursive=True)))
+
+
 def trim_memory():
     """Hand idle memory pages back to Windows (Task Manager's figure); they come back as they're used."""
+    if not plat.WIN:
+        return False
     ps = ctypes.WinDLL('psapi')
     ps.EmptyWorkingSet.argtypes = [wintypes.HANDLE]
     k32.GetCurrentProcess.restype = wintypes.HANDLE
@@ -2051,6 +2169,7 @@ DAILY_WAIT_S = 2.0
 
 
 DAILY_SHOW_S = 10.0
+DAILY_LOOK_S = 2.0       # up within a second or two of Play when there is a reward; else it never shows
 DAILY_GONE_S = 3.0       # shut this long before it counts as closed
 
 
@@ -2062,7 +2181,7 @@ def daily_state(rgb=None):
     if rgb is None or rgb.size == 0:
         return None
     r, g, b = (rgb[..., i].astype(int) for i in range(3))
-    if (rgb.max(axis=2) < 45).mean() < 0.5:     # Claim's dark cover leaves ~7% visible
+    if (rgb.max(axis=2) < 60).mean() < 0.5:     # Claim's dark cover (~45 over snow)
         return None
     greenish = (g - r > 40) & (g - b > 30) & (b >= r - 5)      # grass has less blue than red
     if (greenish & (g > 200)).mean() > 0.03:
@@ -2074,7 +2193,7 @@ def daily_state(rgb=None):
 
 def daily_by_clicks(halt=stopped):
     """Claim if the window shows a live Claim, then close it. False if no window came up, None if it stayed up."""
-    end = time.monotonic() + DAILY_SHOW_S
+    end = time.monotonic() + DAILY_LOOK_S * LIMIT
     state = daily_state()
     while state is None and time.monotonic() < end and not halt():
         paced(0.5)
@@ -2125,9 +2244,12 @@ def item_pass(say=print, terms=(BR, SC), held=lambda: None):
             if held():
                 say('item_held term="%s" biome="%s"' % (term, held()))
                 break
-            if slot is not None and not stopped() and press_use(slot):
+            if slot is not None and not stopped() and press_use(slot, halt=lambda: stopped() or bool(held())):
                 say('item_used term="%s" slot=%d' % (term, slot + 1))
                 used.append(term)
+            elif held():                        # began while picking: Use not pressed
+                say('item_held term="%s" biome="%s"' % (term, held()))
+                break
             elif not stopped():
                 unseen = unseen or not inventory_shown()
                 say('WARN item_not_used term="%s"' % term)
@@ -2158,10 +2280,11 @@ class _MONITORINFO(ctypes.Structure):
     _fields_ = [('cbSize', wintypes.DWORD), ('rcMonitor', _RECT), ('rcWork', _RECT), ('dwFlags', wintypes.DWORD)]
 
 
-u32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
-u32.MonitorFromWindow.restype = ctypes.c_void_p
-u32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-u32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+if plat.WIN:
+    u32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    u32.MonitorFromWindow.restype = ctypes.c_void_p
+    u32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    u32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
 
 
 def _rects(hwnd):
@@ -2192,7 +2315,7 @@ def _fit(hwnd, say):
     k = dpi(hwnd)                                       # sizes below in Roblox's layout pixels
     known = points.sizes()
     (cw, ch), _ = _rects(hwnd)
-    if (round(cw / k), round(ch / k)) in known:
+    if points.stored(round(cw / k), round(ch / k)):
         return True
     if cw <= 0 or ch <= 0:
         return False                                    # minimised
@@ -2312,12 +2435,13 @@ def collection_open():
         return None
     l, t, r, bottom = b
     w, h = r - l, bottom - t
+    d = int(1.5 * window_scale(roblox_window())) + 1      # lines are thicker at a bigger display scale
     v = grab((l + w // 20, t + h * 2 // 5, r - w // 20, bottom)).astype(int).min(axis=2)
-    line = (v[2:-2] >= v[:-4] + 30) & (v[2:-2] >= v[4:] + 30)
+    line = (v[d:-d] >= v[:-2 * d] + 30) & (v[d:-d] >= v[2 * d:] + 30)
     return int((line.mean(axis=1) >= 0.8).sum()) >= 3
 
 
-after_align = None       # once after next camera squaring (daily rewards)
+after_align = None       # runs once after the next camera squaring (daily rewards)
 align_fails = 0
 OPEN_LATE_S = 2.0        # a slow PC draws it late: clicking again would shut it
 
@@ -2344,6 +2468,8 @@ def align_camera(stop=lambda: False):
         if stop():
             return False
         print('WARN collection_open_failed attempt=%d/3' % go)
+        if go < 3 and not chat_open():          # chat may cover it unseen: press its button (the 2nd miss undoes it)
+            press_chat()
         x, y = cursor()
         glide(x + 60, y + 120)                  # off it to hover fresh
     else:
@@ -2355,13 +2481,13 @@ def align_camera(stop=lambda: False):
             break
         # below 1440p chat covers Exit; hide it (last go shows it again)
         print('WARN collection_still_open attempt=%d/3 chat=%s' % (go + 1, 'true' if go else 'false'))
-        if not hide_chat() and go:              # chat not seen: press its button anyway, as before
+        if not hide_chat() and go:              # chat not seen: press its button anyway
             press_chat()
         press_point('exit_collection', settle=0.5)
     else:
         if collection_open():
             print('ERROR collection_close_failed tries=3')
-            align_fails += 1                    # else it retries for ever
+            align_fails += 1                    # count it, or it retries forever
             return False
     align_fails = 0
     if after_align and not stop():
@@ -2399,7 +2525,7 @@ SIDE = ('collection', 'inventory', 'aura_storage')     # left side buttons, unde
 
 
 def chat_open():
-    """Roblox's chat window is up (its top bar button is drawn lit, an outline when shut); None if unknown."""
+    """Chat window is up. Its top bar button is lit when open, an outline when shut. None if unknown."""
     try:
         w = find_roblox_window()
         if w is None:
@@ -2475,9 +2601,7 @@ def use_one(n=1):
         return True
     if not points.click('inventoryUseAmount', 0.1):
         return False
-    for key in (Key.backspace, Key.delete):
-        for _ in range(8):
-            tap(key, hold=0.01, gap=0.01)
+    wipe(8)
     for ch in str(n):
         type_char(ch)
     if n > 1:
@@ -2490,7 +2614,7 @@ USE_WAIT_S = 5.0
 USE_TRIES = 4            # counts presses a cutscene ate
 BACK_S = 2.0
 LOOK_STEADY_S = 1.5      # so a late frame can't fake a use
-DOUBLE_USE = ('strange controller', 'biome randomizer', 'biome selector', 'merchant teleporter')     # Use twice so it lands
+DOUBLE_USE = ('strange controller', 'biome randomizer', 'biome selector', 'merchant teleporter', 'portable crack')     # Use twice so it lands
 _searched = None
 SEARCH_TRIES = 3
 RESULTS_S = 2.0
@@ -2544,7 +2668,7 @@ def looks_used(look, before, halt):
     """The Inventory went away after Use: open it again and see if the slot changed. None if it can't be seen."""
     if not reopened(halt):
         return None
-    paced(1.0)                                  # reply still coming
+    paced(1.0)                                  # give the change time to show
     a = look()
     paced(0.3)
     b = look()
@@ -2600,7 +2724,7 @@ def press_use(slot, settle=0.25, halt=stopped):
         return False
     if double:
         press_point('use', settle=0.4, travel=0)
-    return not halt()
+    return not stopped()        # Use is in: a hold starting now is its own roll
 
 
 def use_slot(slot, say, settle=0.25, halt=stopped, ours=False, n=1):
@@ -2636,7 +2760,7 @@ def use_picked(pick, look, say, settle=0.25, halt=stopped, ours=False, n=1):
         if taken == 'gone':
             seen = looks_used(look, before, halt)
             if seen is None:
-                seen = looks_used(look, before, halt)       # cutscene, then closing window
+                seen = looks_used(look, before, halt)       # a cutscene, or the window closing
             taken = {True: 'used', False: 'same', None: 'gone'}[seen]
             if taken == 'same':
                 say('WARN use_retry reason="Inventory shut before Use took" attempt=%d/%d' % (go + 1, USE_TRIES))
@@ -2659,7 +2783,7 @@ def search_item(term, say, halt, wait, tries=SEARCH_TRIES):
     global _searched
     _searched = None
     keys = False                                # paste first; typed once a paste didn't show in the box
-    loose = False                               # the exact name found nothing: whole-name reads pick the slot
+    loose = False                               # the exact name found nothing: match the whole name instead
     end_all = time.monotonic() + SEARCH_S * LIMIT
     for go in range(tries):
         again = 'retry' if go < tries - 1 else 'give_up'
@@ -2700,8 +2824,9 @@ def search_item(term, say, halt, wait, tries=SEARCH_TRIES):
             return None
         seen = search_text()                    # no focus or a lost paste leaves the box without it
         keys = keys or not landed(seen, term)
-        say('WARN item_search term="%s" results=[%s]%s box="%s" attempt=%d/%d next=%s%s%s'
-            % (term, ','.join(colours), '' if colours else ' slot_spots=false', '?' if seen is None else seen,
+        named = '' if slot is None else ' slot%d="%s"' % (slot + 1, slot_name(slot))   # what kept it from being picked
+        say('WARN item_search term="%s" results=[%s]%s%s box="%s" attempt=%d/%d next=%s%s%s'
+            % (term, ','.join(colours), '' if colours else ' slot_spots=false', named, '?' if seen is None else seen,
                go + 1, tries, again, ' typed' if keys else '', ' loose' if loose else ''))
         loose = loose or landed(seen, term)     # the name was in the box and still nothing usable
     return None
@@ -2726,11 +2851,11 @@ def slot_name(slot):
 def other_item(slot, term):
     """Does result `slot` clearly read as another item's name? An unread or near name doesn't count."""
     seen = slot_name(slot)
-    return len(fold(seen)) >= 5 and not name_is(seen, term) and not fuzzy_has(seen, term)
+    return len(fold(seen)) >= 5 and not name_is(seen, term) and not landed(seen, term)    # a cut-off read is ours
 
 
 def _named_pick(term):
-    """find_item for a loose search: the slot whose whole name reads `term`, and (SC/BR...) whose colour fits."""
+    """Slot for a loose search: the one whose whole name reads `term` (and, for names with a colour rule, whose colour fits)."""
     slot, colours = find_item(term)
     named = next((s for s in (0, 1) if name_is(slot_name(s), term)), None)
     return (named if term not in NAME_COLOURS or slot == named else None), colours
@@ -2846,7 +2971,7 @@ def name_colour(centre, rgb, pitch):
 
 
 def has_count(centre, rgb, pitch):
-    """Is there an item in the slot? Its 'xN' count is white, bottom right; an empty slot shows the dimmed world."""
+    """Is there an item in the slot? Its 'xN' count is white, bottom right; an empty slot shows the dimmed background."""
     x, y = int(centre[0]), int(centre[1])
     crop = rgb[max(0, y + int(0.12 * pitch)):y + int(0.42 * pitch), max(0, x):x + int(0.42 * pitch)]
     return int((crop.min(-1) > 215).sum()) >= 4 if crop.size else False
@@ -2884,7 +3009,7 @@ def find_item(term):
     pitch = math.hypot(b[0] - a[0], b[1] - a[1])
     spots = [(x - left, y - top) for x, y in (a, b, (2 * b[0] - a[0], 2 * b[1] - a[1]))]
     want = NAME_COLOURS.get(term)
-    if want is None:                            # colour unknown: lone result by its 'xN'
+    if want is None:                            # colour unknown: go by the lone result's 'xN'
         colours = [name_colour(s, rgb, pitch) for s in spots]
         filled = [has_count(s, rgb, pitch) for s in spots]
         if filled != [True, False, False]:
@@ -2912,7 +3037,7 @@ _looks = {}
 
 
 def item_looks():
-    """{item: name colour} learned from items MMacro has used (an Oblivion Potion never passes for a Biome Selector)."""
+    """{item: name colour} learned from items used. Stops an Oblivion Potion passing for a Biome Selector."""
     if not _looks:
         _looks.update(load_settings().get('item_looks') or {})
     return _looks
@@ -2982,13 +3107,13 @@ def demo():
         assert len(events) > 3, 'no pointer move before the click: %d' % len(events)
         print('  a click moves, presses and releases: %d events' % len(events))
 
-        real_send = u32.SendInput
+        real_send, real_abort = u32.SendInput, me.ABORT
         u32.SendInput = lambda *a: 0
-        me._said_refused = False
+        me._said_refused, me.ABORT = False, True        # it waits for input until stopped
         try:
             assert click(300, 200, park=False) is False, 'a blocked click reported success'
         finally:
-            u32.SendInput = real_send
+            u32.SendInput, me.ABORT = real_send, real_abort
         print('  a click Windows refuses comes back False')
     finally:
         me.take_foreground, me.PACE = real_front, real_pace
@@ -3057,6 +3182,9 @@ def demo():
         print('  and is refused, not sent elsewhere, when it will not')
     finally:
         me.in_front, me.focus_roblox = kept_front, real_focus
+
+
+plat.take_over(globals())
 
 
 if __name__ == '__main__':

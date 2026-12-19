@@ -14,20 +14,20 @@ import points
 TERM = 'biome selector'
 DRIVES = {'STARFALL': 'Radiant Star Drive', 'HELL': 'Infernal Flame Drive', 'NULL': 'Unknown Void Drive',
           'CORRUPTION': 'Corrupt Ruin Drive', 'SAND STORM': 'Golden Dune Drive', 'SNOWY': 'Chilling Frost Drive',
-          'RAINY': 'Abyss Curse Drive', 'WINDY': 'Raging Gale Drive', 'HEAVEN': 'Angelic Hymn Drive'}   # list order
-COLOURS = {'Radiant Star Drive': (28, 115, 255), 'Infernal Flame Drive': (255, 55, 55),     # row border, and Confirm's once picked
+          'RAINY': 'Abyss Curse Drive', 'WINDY': 'Raging Gale Drive', 'HEAVEN': 'Angelic Hymn Drive'}   # same order as the list
+COLOURS = {'Radiant Star Drive': (28, 115, 255), 'Infernal Flame Drive': (255, 55, 55),     # row border; Confirm takes it once a Drive is picked
            'Unknown Void Drive': (255, 255, 255), 'Corrupt Ruin Drive': (151, 46, 255),
            'Golden Dune Drive': (255, 188, 134), 'Chilling Frost Drive': (158, 236, 255),
            'Abyss Curse Drive': (88, 155, 255), 'Raging Gale Drive': (138, 255, 189),
            'Angelic Hymn Drive': (255, 206, 128)}
 COLOUR_TOL = 12          # Golden Dune and Angelic Hymn are only 18 apart
 EVERY_S = 60 * 60
-RECHARGE_S = 3600        # counts down from an hour
+RECHARGE_S = 3600        # the recharge timer, from an hour
 AREA = (0.27, 0.26, 0.73, 0.74)
-OPEN_S = 3.5             # title types in, Drives one by one
-CONFIRM_S = 1.5          # prompt types in, then Confirm grows in
-APPLY_S = 9.0            # animation, then it closes
-LATE_S = (4.0, 4.0, 4.0)  # lag delays it; a refusal keeps it up
+OPEN_S = 3.5             # time for the window to open and fill in
+CONFIRM_S = 1.5          # time for the prompt, then Confirm, to show
+APPLY_S = 9.0            # the use animation, then the window closes
+LATE_S = (4.0, 4.0, 4.0)  # extra waits when Roblox lags; a refusal keeps it up
 SCROLLS = 3              # last Drives sit below the list
 OCR_ROWS = 700
 REACH = 0.025            # max bob + shake, share of screen height
@@ -218,14 +218,14 @@ def status(lines):
 
 
 def close(lines=()):
-    """Click its X, shifted by the title's offset. Repeat while it is up: a slow PC can miss a click, and it must not sit over fishing."""
+    """Click its X. Repeat while it is up: a slow PC can miss a click, and it must not sit over fishing."""
     b = points.box('biomeSelectorCloseButton')
     if b is None:
         return
     x, y = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
     for _ in range(3):
         title = [l for l in lines if game.fuzzy_same(l[0], 'biome selector')]
-        # the window bobs: follow the title as last read, plus drift since
+        # the window bobs, so aim at the title's last read height
         aim(x, title[0][2] if title and abs(title[0][2] - y) < (b[3] - b[1]) * 1.5 else y)
         game.held(0.6)
         lines = read()
@@ -296,12 +296,12 @@ def use(biome, halt, say):
         return state, wait
     colour = COLOURS[drive]
     (lx, ly, lw, lh), _ = list_box()
-    if not asking(lines) and not any(find(lines, d) for d in DRIVES.values()):  # opened late: Drives not in yet
+    if not asking(lines) and not any(find(lines, d) for d in DRIVES.values()):  # opened late: Drives not shown yet
         if not merchant.nap(OPEN_S, halt):
             shut()
             return 'stopped', None
         lines = read(drive)
-    if asking(lines) or not any(find(lines, d) for d in DRIVES.values()):  # old "Are you sure?" hides the Drives
+    if asking(lines) or not any(find(lines, d) for d in DRIVES.values()):  # a leftover "Are you sure?" hides the Drives
         say('WARN selector_confirm_pending action=cancel')
         cancel()
         if not merchant.nap(CONFIRM_S, halt):

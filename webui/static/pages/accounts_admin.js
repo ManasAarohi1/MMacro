@@ -1,4 +1,4 @@
-// Accounts page: multi_admin. Bulk actions, Account Manager import, clean up, backups.
+// Accounts page: alt admin. Bulk actions, Account Manager import, clean up, backups.
 import { h, card, row, button, buttons, enterList, enter, swap, api, toast, S } from '../app.js';
 import { ask, cap } from './macro.js';
 

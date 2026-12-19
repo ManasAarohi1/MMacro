@@ -1,5 +1,8 @@
 import sys
 
+if getattr(sys, 'frozen', False):
+    _exe = open(sys.executable, 'rb')      # held open: Windows won't move or rename a running exe
+
 
 def _splash_off():
     try:
@@ -9,7 +12,7 @@ def _splash_off():
         pass
 
 
-if len(sys.argv) > 3 and sys.argv[1] == '--webui-window':      # window process: keep the app's imports out of it
+if len(sys.argv) > 3 and sys.argv[1] == '--webui-window':      # keeps the app's imports out of this process
     _splash_off()
     from webui import window
     window.main(sys.argv[2], int(sys.argv[3]))
@@ -25,6 +28,9 @@ elif len(sys.argv) > 4 and sys.argv[1] == '--bg-host':         # the window that
     _splash_off()
     import bgmode
     sys.exit(bgmode.host_main(sys.argv[2], int(sys.argv[3]), int(sys.argv[4])))
+elif not hasattr(__import__('ctypes'), 'windll'):               # Linux, macOS: app.main keeps it to one copy
+    import app
+    app.main()
 else:
     import ctypes
     k = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -32,6 +38,8 @@ else:
     if '--bg-worker' in sys.argv:
         _splash_off()                                           # started by Windows at sign-in: no picture
         if k.OpenMutexW(0x00100000, False, r'Local\MMacroRun'): # MMacro is open in this session: not a background one
+            import bgmode
+            bgmode.log('worker_exit reason="MMacro already open here"')
             sys.exit(0)
         _run = None                                             # app.main takes the lock once this is the background
     else:                                                       # copy, so MMacro opened meanwhile is not shut out

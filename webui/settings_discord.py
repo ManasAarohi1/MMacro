@@ -1,4 +1,4 @@
-"""Discord page keys for the remote bot. store=cfg: kept in config.json, no tk var. Any change restarts the bot."""
+"""Discord page keys. store=cfg: kept in config.json. Any change restarts the bot."""
 
 
 def _restart(app):

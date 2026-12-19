@@ -1,3 +1,3 @@
-"""Accounts page keys for multi_admin. store=cfg: kept in config.json, no tk var."""
+"""Accounts page keys for multi_admin. No keys yet."""
 
 EXTRA = {}

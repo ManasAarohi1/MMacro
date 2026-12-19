@@ -4,6 +4,9 @@ A free Windows macro for the Roblox game **Sol's RNG**. It fishes, crafts, does 
 uses biome items, plays Memory Match, keeps you in your server and posts what happens to Discord.
 You set it up in a simple window and press **F1** to start.
 
+Linux and Mac (test builds): start with `READ ME FIRST`, `port/README_linux.md` or `port/README_mac.md`.
+The Windows download, file paths and exe steps below do not apply there.
+
 ## Highlights
 
 - **Auto Fishing with smart selling**: walks to the ocean, fishes, and sells at Flarg's shop. It checks the
@@ -194,7 +197,7 @@ Everything is in `%LOCALAPPDATA%\MMacro`:
 
 - **Eden detector**: pings your webhook when Eden shows up.
 - **Walk to Eden**: walks there and takes the Contract. "Set Contract" only if its click misses. Uses a
-  Portable Crack to get back after a merchant trip or rejoin.
+  Portable Crack at Start and to get back after a merchant trip or rejoin.
 - **Record Eden**: saves a 60 second clip of Eden.
 - **Discord user to ping**: your Discord user ID, pinged for Eden.
 

@@ -5,7 +5,7 @@ POTIONS = ('Heavenly Potion', 'Oblivion Potion', 'Godlike Potion', 'Transcendent
            'Potion of Bound', 'Warp Potion', 'Jewelry Potion', 'Zombie Potion', 'Rage Potion', 'Diver Potion',
            'Fortune Potion I', 'Fortune Potion II', 'Fortune Potion III', 'Haste Potion I', 'Haste Potion II',
            'Haste Potion III', 'Lucky Potion', 'Speed Potion', 'Red Moon Potion I', 'Red Moon Potion II',
-           'Potion of the Dune', "Pump King's Blood", 'Tear of the Goddess')
+           'Potion of the Dune', "Pump King's Blood", 'Tear of the Goddess', 'Tidal Shifter Potion')
 TIERS = {'Fortune Potion I': (105, 255, 122), 'Fortune Potion II': (52, 142, 64), 'Fortune Potion III': (44, 101, 29),
          'Haste Potion I': (128, 187, 219), 'Haste Potion II': (4, 175, 236), 'Haste Potion III': (9, 137, 207)}
 GAP_S = 0.15
@@ -43,7 +43,7 @@ def use(name, want, halt, say):
         if not halt():
             say('potion_not_found potion="%s"' % name)
         return 0
-    assert game._searched == name.lower(), (game._searched, name)       # Use only ever spends what was searched
+    assert game._searched == name.lower(), (game._searched, name)       # only spends what was searched
     n = max(0, min(want, MAX_USES))
     used, chunk, ours = 0, n, False
     while used < n and chunk and not halt():        # all at once; a refused amount is halved

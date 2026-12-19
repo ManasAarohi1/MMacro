@@ -1,4 +1,4 @@
-"""Accounts page keys for multi_launch. store=cfg: kept in config.json, no tk var."""
+"""Accounts page keys for multi_launch. store=cfg: kept in config.json."""
 
 EXTRA = {
     'multi_gate': dict(kind='bool', store='cfg', default=True),

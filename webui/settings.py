@@ -1,4 +1,4 @@
-"""Every saved setting the web page may read or change. Values go through the tk vars and helpers, so traces,
+"""Saved settings the web page may read or change. Values go through the tk vars and helpers, so traces,
 checks and autosave run as on a click. Runs on the Tk thread."""
 import re
 import sys
@@ -61,6 +61,11 @@ def _craft_set(app, v):
         app._craft_set(n, False)
     for n in v:
         app._craft_set(n, True)
+
+
+def alts(app):
+    """Alt pick lists, rebuilt on every read so alts added while the window is open show up."""
+    return [(str(a.get('user_id')), a.get('name') or str(a.get('user_id'))) for a in list(app.alts)]
 
 
 def _pop_biomes(app):
@@ -341,11 +346,15 @@ def meta(app):
         for k in ('lo', 'hi', 'step', 'max'):
             if k in s:
                 m[k] = s[k]
-        if 'choices' in s:
-            m['choices'] = [list(c) for c in s['choices'](app)]
-        for k in ('items', 'presets'):
-            if k in s:
-                m[k] = s[k](app)
+        try:
+            if 'choices' in s:
+                m['choices'] = [list(c) for c in s['choices'](app)]
+            for k in ('items', 'presets'):
+                if k in s:
+                    m[k] = s[k](app)
+        except Exception as e:          # one list that can't be read must not keep the whole page from loading
+            mod(app).note('webui', 'ERROR meta_failed key=%s type=%s msg="%s"' % (key, type(e).__name__, e))
+            m.setdefault('choices', [])
         out[key] = m
     return out
 

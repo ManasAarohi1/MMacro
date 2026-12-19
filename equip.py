@@ -38,9 +38,9 @@ def resolve(text):
 
 
 def search_terms(name):
-    """Exact search (symbols the labels don't show left out), then the loose one for labels with extra letters."""
+    """Exact search (symbols the label doesn't show left out), then a loose one."""
     parts = [re.sub(r'\s+', ' ', re.sub(r'[^\x20-\x7e]+', ' ', p)).strip() for p in name.split('_')]
-    # a part of only symbols: no ' : ' and no end anchor there, the label still has it
+    # a part of only symbols gets no ' : ' or end anchor; the label still shows them
     plain = ' : '.join(p for p in parts if p) or name
     inner = ' : '.join(re.sub(r'(?<=[\x21-\x7e])\s*[^\x20-\x7e]+\s*(?=[\x21-\x7e])', '\0', p.strip(' ' + ''.join(
         c for c in p if not ' ' <= c <= '~'))) for p in name.split('_') if re.sub(r'[^\x20-\x7e]+', '', p).strip())
@@ -130,7 +130,7 @@ def shown():
             close = difflib.get_close_matches(line, list(keys), n=1, cutoff=0.8)
             if close:
                 return odds_check(keys[close[0]], lines, high)
-    for t, _, _ in rows:                        # world text can join in
+    for t, _, _ in rows:                        # other text on screen can join in
         inside = [k for k in keys if len(k) >= 4 and k in fold(t)]
         if inside:                              # may be a misread longer name: odds decide
             return odds_check(keys[max(inside, key=len)], lines, True)
@@ -151,7 +151,7 @@ def odds_check(name, lines, high=False):
     match = [k for k in longer if table[k][0] == odds]
     if len(match) == 1:
         return next(n for n in clipper.names() if norm(n) == match[0])
-    return None if match else name             # odd number fitting no longer name: misread
+    return None if match else name             # an odds number that fits no longer name: a misread
 
 
 def odds_of(line):
@@ -193,7 +193,7 @@ def find(aura, halt, say, skip=()):
             now = shown()
             if now is not None and norm(now) == norm(aura):
                 return cell
-            # ponytail: nothing new named = past the last result; each read takes ~15 s on a slow PC
+            # ponytail: nothing new named means past the last result; each read takes ~15 s on a slow PC
             if now is None or norm(now) == last:
                 break
             last = norm(now)

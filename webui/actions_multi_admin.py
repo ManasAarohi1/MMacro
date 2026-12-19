@@ -3,6 +3,7 @@ import os
 import threading
 
 import multi_admin as A
+import plat
 from webui import settings
 from webui.settings import mod
 
@@ -94,7 +95,7 @@ def restore(app, args):
 
 def open_folder(app, args):
     os.makedirs(A.BACKUPS, exist_ok=True)
-    os.startfile(A.BACKUPS)
+    plat.open_path(A.BACKUPS)
     return True
 
 

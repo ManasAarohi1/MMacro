@@ -15,7 +15,7 @@ function pick(opts, label, value, on) {
   return s;
 }
 
-function afkSet(id, k, v) {         // one alt's option into multi_afk_accounts; defaults are left out
+function afkSet(id, k, v) {         // save one alt's option; defaults are left out
   const all = structuredClone(S.settings.multi_afk_accounts || {});
   const o = all[id] = { ...(all[id] || {}), [k]: v };
   for (const [kk, vv] of Object.entries(o)) if (vv === '' || vv === false) delete o[kk];

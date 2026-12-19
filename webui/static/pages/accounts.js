@@ -1,4 +1,4 @@
-// Accounts (multi-account mode): the tk Accounts page. The shell shows it only while multi_on.
+// Accounts page for multi-account mode. Shown only while the mode is on.
 import { h, card, row, toggle, number, button, buttons, dot, swap, enterList, enter, animateNumber, modal, api, toast, S, META } from '../app.js';
 import { ask, below, cap } from './macro.js';
 import p_launch from './accounts_launch.js';
@@ -9,11 +9,11 @@ import p_hooks from './accounts_hooks.js';
 import p_sol from './accounts_sol.js';
 import p_actions from './accounts_actions.js';
 import p_web from './accounts_web.js';
-const PARTS = [p_launch, p_admin, p_windows, p_cpu, p_hooks, p_sol, p_actions, p_web];     // M.J.JARAM features, one file each
+const PARTS = [p_launch, p_admin, p_windows, p_cpu, p_hooks, p_sol, p_actions, p_web];     // One file per feature
 
 let el = {};
 
-function seg(key, label) {          // one of a choice setting, thumb slides to the picked one
+function seg(key, label) {          // One choice setting. The thumb slides to the picked one
   const choices = META.settings[key]?.choices || [];
   const thumb = h('span', { class: 'sg-thumb', 'aria-hidden': 'true' });
   const btns = choices.map(([v, l]) => h('button', { class: 'sg-b', type: 'button', 'data-v': v, 'aria-pressed': 'false', text: l }));
@@ -51,7 +51,7 @@ function addForm() {
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const value = input.value;
-    input.value = '';               // as the tk box: cleared the moment it is sent
+    input.value = '';               // Cleared the moment it is sent
     if (!value.trim()) { said.textContent = 'Paste the cookie first'; input.focus(); return; }
     said.textContent = '';
     go.disabled = true;
@@ -73,7 +73,7 @@ function addForm() {
   return form;
 }
 
-const uptime = s => s >= 3600 ? `${s / 3600 | 0}h ${String((s / 60 | 0) % 60).padStart(2, '0')}m` : `${s / 60 | 0}m`;   // per minute: one cross-fade a minute
+const uptime = s => s >= 3600 ? `${s / 3600 | 0}h ${String((s / 60 | 0) % 60).padStart(2, '0')}m` : `${s / 60 | 0}m`;   // Minutes only: the text changes once a minute
 
 function altRow(a) {
   const sw = h('input', { class: 'sw', type: 'checkbox', 'aria-label': 'Use ' + a.name });

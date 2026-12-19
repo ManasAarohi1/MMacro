@@ -39,7 +39,7 @@ def _focus(w):
     return w
 
 
-# ponytail: only the alt-items thread sees the alt as "the Roblox window"; every other thread still gets the main's
+# ponytail: only the alt-items thread sees the alt as "the Roblox window"; the rest see the main's
 _pin('find_roblox_window', lambda w: w)
 _pin('roblox_window', lambda w: w)
 _pin('focus_roblox', _focus)
@@ -62,16 +62,13 @@ def use_items(hwnd, pid, terms, held, busy, say):
     with game.INPUT_LOCK:
         if busy() or game._down or game.ABORT:
             return False
-        old, was_min = game.foreground_hwnd(), game.u32.IsIconic(hwnd)
+        old, was_min = game.foreground_hwnd(), multi_tools.iconic(hwnd)
         _here.w = SimpleNamespace(hwnd=hwnd, pid=pid)
         try:
             return game.item_pass(say=say, terms=terms, held=held)
         finally:
             _here.w = None
-            if was_min:
-                game.u32.ShowWindow(hwnd, 6)
-            if old and old != hwnd and game.u32.IsWindow(old):
-                game.force_foreground(old)
+            multi_tools.put_back(hwnd, was_min, old)
 
 
 def items_turn(app, halt, say, skip=()):
@@ -125,7 +122,7 @@ _play_on = threading.Event()
 
 def play_seen(hwnd, pid):
     """Play's centre on this alt's title screen, or None. Reads only: the window must show, not covered."""
-    if game.u32.IsIconic(hwnd):
+    if multi_tools.iconic(hwnd):
         return None
     _here.w = SimpleNamespace(hwnd=hwnd, pid=pid)
     try:
@@ -148,8 +145,7 @@ def press_play(hwnd, pid, at, busy):
             return bool(game.click(*at))
         finally:
             _here.w = None
-            if old and old != hwnd and game.u32.IsWindow(old):
-                game.force_foreground(old)
+            multi_tools.put_back(hwnd, False, old)
 
 
 def play_turn(app, due, say):
@@ -188,7 +184,7 @@ def play_watch(app):
 
 def chat_lines(hwnd):
     """Text lines in an alt's chat; None when the window is minimised or something covers its chat."""
-    if game.u32.IsIconic(hwnd):
+    if multi_tools.iconic(hwnd):
         return None
     (x0, y0, cw, ch), s = game._client(hwnd)
     l, t, r, b = (int(v * s) for v in CHAT)

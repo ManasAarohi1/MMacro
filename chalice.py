@@ -2,6 +2,8 @@
 import time
 
 HOUR = 3600
+WARN = ('Auto Chalice is unlikely to be useful for most players. It lowers your fish points a lot, and is mostly '
+        'worth it if you play for the leaderboard.\n\nTurn it on anyway?')
 # biome (as the logs name it) -> item offered, luck %, roll speed %
 BOOST = {'WINDY': ('Wind Essence', 2, 1), 'SNOWY': ('Icicle', 2, 1), 'RAINY': ('Rainy Bottle', 2, 1),
          'SAND STORM': ('Hour Glass', 3, 1.5), 'HELL': ('Eternal Flame', 5, 2.5),

@@ -1,5 +1,6 @@
 """Background mode buttons. Each runs on the Tk thread with (app, args)."""
 import bgmode
+import plat
 from webui.settings import mod
 
 
@@ -28,7 +29,9 @@ def check(app, args):
     link = mod(app).game.deeplink(mod(app).game.tidy_link(app.server.get()))
     steps = ([] if link else [(False, 'Paste your private server link (the one you send friends to invite them).')]) + bgmode.problems(cfg, f)
     return {'steps': [{'auto': fix, 'text': t} for fix, t in steps],
-            'wrap': bgmode.is_wrap(f['dll']) or bgmode.is_wrap(bgmode._saved_dll()),    # RDPWrapKit is on this PC
+            'wrap': plat.WIN and (bgmode.is_wrap(f['dll']) or bgmode.is_wrap(bgmode._saved_dll())),    # RDPWrapKit is on this PC
+            'second': plat.WIN,                 # the second window signs in to another Windows account
+            'account': plat.MAC,                # a Mac plays in a second account, picked on the page
             'password': bgmode.needs_password(dict(cfg, bg_on=True))}                    # Start asks for it once
 
 

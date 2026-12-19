@@ -1,16 +1,14 @@
-"""Import a FishSol .ahk macro's walk pathing into fishing_paths.json.
+"""Import the walks of a FishSol .ahk macro into fishing_paths.json.
 
-FishSol walks the character with runs of:
+FishSol walks with runs of key lines and sleeps, for example:
     Send, {a Down}      ; or {%keyA% Down}, {Space Down}  (case-insensitive, comma optional)
     Sleep, 300          ; or  sleep 300
     Send, {a Up}
-It holds keys at the same time (diagonals, jump-strafes), e.g.
-    Send {Space Down} / Send {%keyW% Down} / sleep 1100 / Send {Space Up} / ... / Send {%keyW% Up}
-Each run is parsed into timed key_down / key_up events on a virtual clock, keeping the overlaps.
-fishing_paths replays them through fishing.walk. Mouse lines are ignored on purpose: the app clicks its own
-calibrated points.
+Keys can be held together (diagonals, jump-strafes). Each run becomes timed key_down / key_up events on a
+virtual clock, keeping the overlaps. fishing_paths replays them through fishing.walk. Mouse lines are
+skipped on purpose: the app clicks its own calibrated points.
 
-Reads the file's own `pathingMode` and its Auto-Sell Pathing block, falling back to the RunSnowmanPathing walk.
+The file's own `pathingMode` and Auto-Sell Pathing block are read, falling back to the RunSnowmanPathing walk.
 
 CLI:  python import_fishsol.py path\\to\\FishSol.ahk
 """
@@ -74,19 +72,17 @@ _STOP_SELL = re.compile(r"while\s*\(\s*loopCount", re.IGNORECASE)  # start of th
 
 
 def _paths_json_file() -> Path:
-    """fishing_paths.json in the settings folder (game.APP_DIR, created if missing). Every importer
-    writes here and fishing_paths.walks() reads it."""
+    """fishing_paths.json in the settings folder, created if missing. fishing_paths.walks() reads it."""
     import game
     Path(game.APP_DIR).mkdir(parents=True, exist_ok=True)
     return Path(game.APP_DIR) / "fishing_paths.json"
 
 
 def _events(lines: list[str], stop_re: re.Pattern | None = None) -> list[dict]:
-    """Parse Send down/up + Sleep into raw timed events, preserving simultaneous holds.
+    """Parse key down/up and Sleep lines into timed events, keeping simultaneous holds.
 
-    The virtual clock starts at the first key press (leading camera-setup sleeps are ignored) and
-    only advances on Sleep once walking has begun. Mouse / other lines are skipped. Stops early if
-    `stop_re` matches a line (used to cut the sell walk off before the shop-click loop)."""
+    The clock starts at the first key press, so leading camera-setup sleeps are ignored. Mouse and
+    other lines are skipped. Stops at the first line matching `stop_re`, if given (cuts the walk before the shop-click loop)."""
     events: list[dict] = []
     t = 0.0
     started = False
@@ -112,24 +108,21 @@ def _events(lines: list[str], stop_re: re.Pattern | None = None) -> list[dict]:
         m = _SLEEP.match(s)
         if m and started:
             t += int(m.group(1)) / 1000.0
-    # defensive: release keys still held at the end
     for key in sorted(held):
         events.append({"t": round(t, 3), "type": "key_up", "key": key})
     return events
 
 
-_NEXT_BRANCH = re.compile(r"else\s+if\s*\(\s*pathingMode", re.IGNORECASE)  # start of the next branch
+_NEXT_BRANCH = re.compile(r"else\s+if\s*\(\s*pathingMode", re.IGNORECASE)
 
 
-# FishSol has one Auto-Sell block per resolution, in a DoMouseMove* subroutine. The blocks differ
-# (VIP return walk: a=1400ms at 1080p, a=2500ms at 1440p), so take the matching resolution's block.
+# Each resolution has its own Auto-Sell block, and the timings differ, so use the one for the screen.
 _RES_LABEL = {"1080p": "DoMouseMove", "1440p": "DoMouseMove2", "1366x768": "DoMouseMove3"}
 _DEFAULT_RES = "1440p"
 
 
 def detect_res() -> str:
-    """The FishSol resolution string matching the primary monitor, so import reads the right
-    DoMouseMove* block automatically. Falls back to the default if detection fails."""
+    """The FishSol resolution string for the primary monitor. Falls back to the default if detection fails."""
     try:
         import ctypes
         u = ctypes.windll.user32
@@ -147,8 +140,7 @@ def detect_res() -> str:
 
 
 def _res_label_start(text: str, res: str) -> int:
-    """Line index of the resolution's `DoMouseMove*:` subroutine label (whose Auto-Sell block is the
-    one that resolution actually runs). 0 (search from top) if the label isn't found."""
+    """Line index of the resolution's DoMouseMove label. 0 (search from the top) if not found."""
     label = _RES_LABEL.get(res, _RES_LABEL[_DEFAULT_RES])
     for i, ln in enumerate(text.splitlines()):
         if ln.strip() == label + ":":
@@ -157,8 +149,7 @@ def _res_label_start(text: str, res: str) -> int:
 
 
 def _autosell_branch(text: str, mode: str, start: int = 0):
-    """(lines, branch_start_index) for the Auto-Sell `pathingMode` branch matching mode, scanning from
-    line `start` on. Returns the line just inside that branch, or None."""
+    """(lines, index of the branch's first line) for mode, searching from `start`. None if not found."""
     lines = text.splitlines()
     marker = next((i for i in range(start, len(lines)) if "Auto-Sell Pathing" in lines[i]), None)
     if marker is None:
@@ -171,8 +162,7 @@ def _autosell_branch(text: str, mode: str, start: int = 0):
 
 
 def _autosell_walk(text: str, mode: str, start: int = 0) -> list[dict]:
-    """Walk TO the shop: the branch's movement (w+a diagonal, jump-strafes, cast) up to the
-    shop-selling `while (loopCount...)`. This is the bot's walk_to_sell (spawn -> shop)."""
+    """Walk to the shop: the branch's keys up to the sell loop. This is the bot's walk_to_sell."""
     b = _autosell_branch(text, mode, start)
     if not b:
         return []
@@ -181,9 +171,8 @@ def _autosell_walk(text: str, mode: str, start: int = 0) -> list[dict]:
 
 
 def _autosell_return(text: str, mode: str, start: int = 0) -> list[dict]:
-    """Walk BACK from the shop to the fishing spot: the branch's movement AFTER the sell
-    `while (loopCount...)` loop (a,w,a). FishSol fishes in place, so this return walk is the bot's
-    walk_to_fish."""
+    """Walk back from the shop to the fishing spot: the branch's keys after the sell loop.
+    FishSol fishes in place, so this is the bot's walk_to_fish."""
     b = _autosell_branch(text, mode, start)
     if not b:
         return []
@@ -191,8 +180,7 @@ def _autosell_return(text: str, mode: str, start: int = 0) -> list[dict]:
     wi = next((i for i in range(branch, min(branch + 140, len(lines))) if _STOP_SELL.search(lines[i])), None)
     if wi is None:
         return []
-    # Walk past the sell while-loop's body. AHK may put `{` on the next line. Counting from the
-    # `while` line alone ends at depth 0 and replays the shop-click loop's keys, so find the brace first.
+    # The brace may sit on the next line. Counting from the `while` line alone replays the shop-click keys.
     ob = next((i for i in range(wi, min(wi + 4, len(lines))) if "{" in lines[i]), None)
     if ob is None:
         return _events(lines[wi + 1:wi + 41], stop_re=_NEXT_BRANCH)   # braceless single-line body
@@ -205,8 +193,7 @@ def _autosell_return(text: str, mode: str, start: int = 0) -> list[dict]:
 
 
 def extract_walk_to_fish(text: str, mode: str, start: int = 0) -> list[dict]:
-    """walk_to_fish = the return walk after the sell `while` loop, from the same block as walk_to_sell.
-    Falls back to RunSnowmanPathing only if the file has no Auto-Sell block."""
+    """The return walk after the sell loop. Falls back to RunSnowmanPathing if there is no Auto-Sell block."""
     walk = _autosell_return(text, mode, start)
     if walk:
         return walk
@@ -221,12 +208,11 @@ def extract_walk_to_sell(text: str, mode: str, start: int = 0) -> list[dict]:
 
 
 def import_file(ahk_path: str, out_path: str | None = None, res: str | None = None) -> dict:
-    """Import FishSol's Auto-Sell block into both walks:
-      walk_to_sell_fish = walk TO the shop (w+a...) - before the sell loop.
-      walk_to_fish      = walk BACK to the fishing spot (a,w,a) - after the sell loop.
-    FishSol fishes in place, so this sell round-trip is its only movement. Only key lines (Send down/up +
-    Sleep) are read; mouse/camera/UI clicks are skipped since selling uses the bot's calibrated clicks.
-    `res` picks the resolution's DoMouseMove* block (default: the monitor's). Used from the next walk to the spot."""
+    """Import the Auto-Sell walks into both walks:
+      walk_to_sell_fish = walk to the shop, before the sell loop.
+      walk_to_fish      = walk back to the fishing spot, after the sell loop.
+    Only key lines are read. Mouse and camera clicks are skipped, since selling uses the app's own clicks.
+    `res` picks the resolution's block (default: the monitor's)."""
     res = res or detect_res()
     text = Path(ahk_path).read_text(encoding="utf-8", errors="ignore")
     mode = _pathing_mode(text)
@@ -246,8 +232,7 @@ def import_file(ahk_path: str, out_path: str | None = None, res: str | None = No
                      "walk to the spot."),
         "walk_to_fish": fish,
         "walk_to_sell_fish": sell,
-        # One route split at the sell loop: spawn -> shop, then shop -> spot. A join that isn't
-        # selling still walks both legs - see fishing_paths.walks().
+        # One route split at the sell loop. Joins that don't sell still walk both legs; see fishing_paths.walks().
         "continuous_path": True,
     }
     out.write_text(json.dumps(data, indent=2), encoding="utf-8")

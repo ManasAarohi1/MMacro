@@ -25,6 +25,7 @@ import urllib.error
 import urllib.request
 import uuid
 import webbrowser
+import plat
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -45,7 +46,7 @@ def _trust_certifi():
 _trust_certifi()
 
 try:                                                    # reason survives a crash before logs.txt
-    _crash_dir = os.path.join(os.getenv('LOCALAPPDATA') or os.path.expanduser('~'), 'MMacro')
+    _crash_dir = plat.data_dir()
     os.makedirs(_crash_dir, exist_ok=True)
     _crash_file = open(os.path.join(_crash_dir, 'crash.txt'), 'a', encoding='utf-8')
     faulthandler.enable(_crash_file)
@@ -63,6 +64,8 @@ except OSError:
 
 def dpi_aware():
     """Real pixels on every monitor. Must run before any window exists."""
+    if not plat.WIN:
+        return
     for aware in (lambda: ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)),
                   lambda: ctypes.windll.shcore.SetProcessDpiAwareness(2) == 0,
                   lambda: ctypes.windll.user32.SetProcessDPIAware()):
@@ -74,6 +77,12 @@ def dpi_aware():
 
 
 dpi_aware()
+if plat.LINUX and not os.environ.get('DISPLAY'):        # before the imports below: they need the display too
+    plat.message('MMacro', 'MMacro needs X11 or XWayland: no display was found (DISPLAY is not set).')
+    sys.exit(1)
+if plat.LINUX:
+    import plat_linux  # noqa: E402
+    plat_linux.tk_one_monitor()
 
 try:
     from pynput import keyboard, mouse  # noqa: E402
@@ -113,20 +122,19 @@ try:
 except Exception as e:          # numpy's DLLs raise OSError, not ImportError
     why = str(e).strip().splitlines()[-1] if str(e).strip() else type(e).__name__
     try:
-        folder = os.path.join(os.getenv('LOCALAPPDATA') or os.path.expanduser('~'), 'MMacro')
+        folder = plat.data_dir()
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, 'startup_error.txt'), 'w', encoding='utf-8') as f:
             f.write('%s\n\nexe: %s\n' % (e, sys.executable))
     except OSError:
         pass
-    ctypes.windll.user32.MessageBoxW(0, 'The macro could not load one of its own files.\n\n%s\n\n'
+    plat.message('MMacro', 'The macro could not load one of its own files.\n\n%s\n\n'
                                      'Most often an antivirus removed it, or the PC is out of memory:\n'
                                      '  - add the macro to your antivirus exclusions and download it again\n'
                                      '  - close other programs, then open it again\n%s\n'
                                      'Send this message to Manas if it keeps happening.'
                                      % (why, '  - on Windows N or KN, install the Media Feature Pack (Settings > Apps '
-                                        '> Optional features)\n' if 'DLL load failed' in why else ''),
-                                     'MMacro', 0x10)
+                                        '> Optional features)\n' if 'DLL load failed' in why else ''))
     sys.exit(1)
 
 BG, PANEL, SUNK, EDGE = '#141415', '#19191b', '#141415', '#2b2b2e'     # graphite: page, card, input, hairline
@@ -166,15 +174,16 @@ def hexcolour(n):
 
 TITLE = 'MMacro'
 MAIN_NAME = 'Main account'              # the main's log in the server list
-VERSION = '1.5.0'
+VERSION = '1.5.1'
 RELEASE_PAGE = 'https://github.com/ManasAarohi1/MMacro/releases/latest'
 RELEASES = os.environ.get('MMACRO_UPDATE_URL') or 'https://api.github.com/repos/ManasAarohi1/MMacro/releases/latest'
 INVITE = 'https://discord.gg/oppression'
 ITEM_EVERY_S = {game.SC: 20 * 60, game.BR: 35 * 60}
 ITEM_RETRY_S = 5 * 60
 ITEM_SPARE_S = 15                       # lands just after the cooldown
-BR_CHECK_S = 20                         # a Biome Randomizer that worked starts a biome by then
-BR_AGAIN_S = (60, 120, 240)             # else (still on cooldown, or another player's BR) again after
+BR_CHECK_S = 20                         # an SC or BR that worked starts a biome by then
+BR_AGAIN_S = (60, 120, 240, 240, 240, 240)   # else (on cooldown, or after a BR or Selector) again after
+SELECTOR_ITEMS_S = 20 * 60 + 30         # SC and BR do nothing for this long after the Biome Selector
 SELECTOR_RETRY_S = 5 * 60               # after an unstable biome
 POP_BIOMES = ('GLITCHED', 'DREAMSPACE', 'CYBERSPACE')
 CRAFT_LUCKIES = 250                     # Lucky Potions per Heavenly Potion
@@ -183,7 +192,7 @@ ABYSSAL = 'Abyssal Hunter'               # worn for walks when "Abyssal for walk
 CRAFT_RETRY_S = 10 * 60                 # after a failed buy or cauldron trip
 CRAFT_SELL_SOON_S = 3 * 60              # a sell trip this soon buys the Luckies
 MEMORY_EVERY_S = 12 * 60 * 60 + 60      # 12 h after a game
-FISCHL_EVERY_S = 24 * 60 * 60           # once a day: his shop's own timer says when, this if it can't be read
+FISCHL_EVERY_S = 24 * 60 * 60           # once a day: the shop's timer says when, this if it can't be read
 MEMORY_RETRY_S = 15 * 60                # doubles up to 2 h
 QUEST_EVERY_S = 60 * 60                 # a new paper an hour, while a slot is free
 QUEST_RETRY_S = 15 * 60
@@ -194,12 +203,14 @@ STILL_PUBLIC = 'still in a public server'   # rejoins the private link even with
 HUNT_REST_S = 3600                      # a Player Hunt that gave up waits this long before the next one
 CHALICE_TRIPS = 2                       # Grail trips per biome that don't get an offer in, then left alone
 CHALICE_RETRY_S = 60
+CHALICE_SHORT = {'WINDY', 'SNOWY', 'RAINY'}     # 2-minute biomes: a trip that leaves after CHALICE_LATE_S never makes it
+CHALICE_LATE_S = 40
 QUEST_HINTS = {'fishing': 'Only finish with Auto Fish on',
                'delivery': 'Walks over and hands the item in; dismissed if you don\'t have it',
                'resonance': 'Walks to the Grail and offers the item once its biome comes',
                'player': 'Joins a public server and spams the aura below until it\'s done (30 min max)'}
-SPEED_NORMAL = 1.2                      # slider 1.0x = old 1.2x
-PACES = {'normal': round(1 / SPEED_NORMAL, 3), 'potato': 2.0, 'fast': 0.6}      # named paces, old names still read
+SPEED_NORMAL = 1.2                      # slider 1.0x is this speed
+PACES = {'normal': round(1 / SPEED_NORMAL, 3), 'potato': 2.0, 'fast': 0.6}      # old names still work
 
 
 def tallest(win):
@@ -228,6 +239,7 @@ SELECTOR_MISSES = 3
 REJOIN_WAITS = (15, 30, 60)             # last one repeats
 NO_WINDOW_TRIES = 5                     # rejoins in a row with no Roblox window: stop, retrying won't help
 IN_GAME_S = 150                         # after a rejoin, time to really be in game
+CLOSED_WAIT_S = 10                      # Roblox closed with the game: maybe by hand, time to press Stop first
 OUT_S = 180                             # Roblox up, not in game = disconnect
 PLAY_EVERY_S = 20
 STALL_S = 600                           # loop stuck this long = restart the run
@@ -243,7 +255,7 @@ AFK_QUIET_S = 1.5                       # jump in a pause this long in your typi
 AFK_WAIT_S = 120                        # or after this long anyway
 AFK_RETRY_S = 60                        # a jump Windows would not let through
 EDEN_RETRY_S = 60
-EDEN_GIVE_UP_S = 30 * 60                # path on
+EDEN_GIVE_UP_S = 30 * 60                # then move on
 EDEN_AFK_REST_S = 900                   # no jumps while the contract is up
 CRACK = 'portable crack'                # goes to Eden's spawn
 CRACK_S = 3.0
@@ -268,6 +280,10 @@ MEMORY_EVERY_TRIM_S = 60
 OCR_IDLE_S = 60                         # OCR models freed when idle
 MERCHANT_REPEAT_S = 600
 REOPEN_WHY = 'a merchant was loaded past the block'
+LOG_IDLE_TOAST = ("MMacro can't read Roblox's log, so biomes and merchants are not seen. Restart Roblox; "
+                  'if it keeps happening, send a bug report.')
+MERCHANT_REOPEN_TOAST = ('MMacro closed Roblox on purpose: a merchant loaded before merchant detection was ready. '
+                        'It rejoins by itself in about 30 s: keep MMacro running.')
 BLOCK_HOLD_S = 60                       # re-blocked sooner = being undone
 BOSS_BIOMES = {'Boss': 'GRAVEYARD', 'Sinister P.': 'PUMPKIN MOON'}
 BOSS_EARLY_S = 5                        # seen just before its biome starts still counts
@@ -324,8 +340,9 @@ def _note(tag, msg):
 
 
 CACHE_UNREADABLE = ('Roblox\'s cache (rbx-storage.db) could not be read, so merchants and the boss are not seen. Close '
-                    'Roblox, delete the rbx-storage.db files in %LOCALAPPDATA%\\Roblox (Roblox makes them again) and '
-                    'open Roblox normally, not as administrator.')
+                    'Roblox, delete the rbx-storage.db files in %s (Roblox makes them again) and '
+                    'open Roblox normally, not as administrator.'
+                    % ('%LOCALAPPDATA%\\Roblox' if plat.WIN else plat.roblox_dir()))
 STORE_ROBLOX = ('Merchant detection reads Roblox\'s cache (rbx-storage.db), which was not found on this PC. It works '
                 'with Roblox from roblox.com, Bloxstrap or Fishstrap.\n\nOpen Roblox once, or leave Merchant detection '
                 'off.')
@@ -337,7 +354,7 @@ FIX_HINT = ('Roblox on this PC stops downloading game files, so every merchant v
 F2_GRACE_S = 0.5                # F2 this soon after Start is the same key press, not a stop
 
 class _ToLog:
-    """The windowed exe has no console, so print goes to logs.txt, tagged with the printing module."""
+    """The windowed exe has no console: print goes to logs.txt, tagged with the module."""
 
     def __init__(self):
         self.buf = ''
@@ -373,9 +390,16 @@ def device_line():
     """PC info for bug reports; never raises."""
     try:
         import platform
-        u = ctypes.windll.user32
         w = game.find_roblox_window()
         client = 'no Roblox window'
+        if not plat.WIN:
+            if w is not None:
+                x, y, cw, ch = game.client_rect(w)
+                client = '%dx%d at %d,%d' % (cw, ch, x, y)
+            return 'v%s, %s %s, desktop %s, Roblox client %s' % (
+                VERSION, 'macOS' if plat.MAC else 'Linux', platform.mac_ver()[0] if plat.MAC else platform.release(),
+                'macOS' if plat.MAC else os.environ.get('XDG_SESSION_TYPE') or 'unknown', client)
+        u = ctypes.windll.user32
         if w is not None:
             x, y, cw, ch = game.client_rect(w)
             s = game.window_scale(w)
@@ -423,7 +447,7 @@ BIOME_COLOURS = {'NORMAL': 0xB5BAC1, 'WINDY': 0x9ED9FF, 'RAINY': 0x4A7BD0, 'SNOW
                  'SINGULARITY': 0x4B1E8C, 'THE RADIANT FOREST': 0xFFF1A8,
                  'GRAVEYARD': 0x5E6B5A, 'PUMPKIN MOON': 0xFF7A1A, 'BLOOD RAIN': 0x8B0A1A,
                  'うっせぇわ': 0xFF2336, '唱': 0xFFB226, '踊': 0x2DD5FF, 'ビバリウム': 0x99D2EB, 'モンストロ': 0xD742FF}
-PING ={'GLITCHED', 'DREAMSPACE', 'CYBERSPACE'}
+PING = {'GLITCHED', 'DREAMSPACE', 'CYBERSPACE', 'SINGULARITY'}
 CLIP_COLOURS = ((10 ** 10, 0xFFC94D), (10 ** 9, 0xB38CFF), (10 ** 8, 0x58B9FF), (1, EMBED_GOOD))  # by rarity
 MERCHANT_COLOURS = {'Rin': 0xFF8C00, 'Mari': 0xFFD700, 'Jester': 0x9B59B6, 'Boss': 0x6A0DAD, 'Sinister P.': 0x6A0DAD}
 
@@ -554,7 +578,7 @@ def _post(webhook_url, payload, files=None, on_error=None, on_ok=None):
             urllib.request.urlopen(request, timeout=30).close()
             if on_ok:
                 on_ok()
-        except Exception as e:                          # also a half-read answer (http.client): never up into the run
+        except Exception as e:                          # also a half-read reply: never let it reach the run
             if on_error:
                 on_error('webhook failed: %s: %s' % (type(e).__name__, e))
     try:
@@ -715,6 +739,8 @@ def latest_release():
     req = urllib.request.Request(RELEASES, headers={'User-Agent': TITLE, 'Accept': 'application/vnd.github+json'})
     with urllib.request.urlopen(req, timeout=10) as r:
         d = json.load(r)
+    if not plat.WIN:                    # no self-update here: offer_update opens the download page
+        return (d.get('tag_name', ''), RELEASE_PAGE, 0) if d.get('tag_name') else None
     ext = '.zip' if folder_build() else '.exe'
     asset = next((a for a in d.get('assets', []) if a.get('name', '').lower().endswith(ext)), None)
     return (d.get('tag_name', ''), asset['browser_download_url'], int(asset.get('size') or 0)) if asset else None
@@ -752,7 +778,7 @@ def install(new, exe, pid, zipped):
     bat = os.path.join(tempfile.gettempdir(), 'mmacro_update_%d.bat' % pid)
     with open(bat, 'w', encoding='ascii') as f:
         f.write(SWAP_BAT)       # paths via env vars: a .bat mangles them
-    # new exe unpacks its own files
+    # so the new exe unpacks its own files
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(('_PYI_', '_MEIPASS'))}
     env.update(PYINSTALLER_RESET_ENVIRONMENT='1', MMACRO_NEW=new, MMACRO_EXE=exe, MMACRO_DIR=os.path.dirname(exe), MMACRO_PID=str(pid),
                MMACRO_ZIP='1' if zipped else '0')
@@ -764,13 +790,13 @@ class Check(tk.Canvas):
     """Drawn on/off switch."""
     W, H = 34, 20
 
-    def __init__(self, parent, variable, side=None):
+    def __init__(self, parent, variable, side=None, ask=None):
         if side:
             self.W, self.H = int(side * 1.7), side
         tk.Canvas.__init__(self, parent, width=self.W + 4, height=self.H + 4, bg=parent.cget('bg'),
                            highlightthickness=0, bd=0, cursor='hand2')
         self.var = variable
-        self.bind('<Button-1>', lambda e: self.var.set(not self.var.get()))
+        self.bind('<Button-1>', lambda e: (self.var.get() or not ask or ask()) and self.var.set(not self.var.get()))
         self.bind('<Enter>', lambda e: self._draw(True))
         self.bind('<Leave>', lambda e: self._draw(False))
         self.var.trace_add('write', lambda *a: self._draw())
@@ -792,7 +818,7 @@ class Check(tk.Canvas):
 
 
 class Slider(tk.Canvas):
-    """Drawn slider: rounded track filled up to a round knob, marks under it. Click, drag or scroll."""
+    """Drawn slider with marks underneath. Click, drag or scroll."""
     W, H = 210, 40
 
     def __init__(self, parent, variable, lo, hi, step, marks, bg=PANEL):
@@ -1127,13 +1153,14 @@ class Calibrate(tk.Toplevel):
 # ================================================================ the window
 class Toast:
     """Click-through notice over Roblox that never takes focus."""
-    _place = ctypes.WinDLL('user32').SetWindowPos
-    _place.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                       ctypes.c_uint]
+    if plat.WIN:
+        _place = ctypes.WinDLL('user32').SetWindowPos
+        _place.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                           ctypes.c_uint]
     TOPMOST = ctypes.c_void_p(-1 & 0xFFFFFFFFFFFFFFFF)     # HWND_TOPMOST, 64-bit
 
     def __init__(self, root):
-        u32 = ctypes.windll.user32
+        u32 = ctypes.windll.user32 if plat.WIN else None
         self.top = tk.Toplevel(root, bg=EDGE)
         self.top.overrideredirect(True)
         self.top.attributes('-topmost', True)
@@ -1143,6 +1170,9 @@ class Toast:
         self.label.pack(padx=1, pady=1)
         self.top.withdraw()
         self.top.update_idletasks()
+        self.job = None
+        if not plat.WIN:
+            return
         self.hwnd = u32.GetParent(self.top.winfo_id()) or self.top.winfo_id()
         ex = u32.GetWindowLongW(self.hwnd, -20)
         # no activate, no taskbar button, click-through, layered
@@ -1160,18 +1190,24 @@ class Toast:
                 x, y, cw, _ = game.client_rect(win)
         except Exception:
             pass
-        self._place(self.hwnd, self.TOPMOST, x + (cw - w) // 2, y + 40, w, h, 0x0010 | 0x0040)   # no activate, show
+        if plat.WIN:
+            self._place(self.hwnd, self.TOPMOST, x + (cw - w) // 2, y + 40, w, h, 0x0010 | 0x0040)   # no activate, show
+        else:
+            self.top.geometry('+%d+%d' % (x + (cw - w) // 2, y + 40))
+            self.top.deiconify()
         if self.job is not None:
             self.top.after_cancel(self.job)
         self.job = self.top.after(ms, self.hide)
 
     def hide(self):
         self.job = None
+        if not plat.WIN:
+            return self.top.withdraw()
         ctypes.windll.user32.ShowWindow(self.hwnd, 0)
 
 
 def memory_left(at, cap=None):
-    """Seconds until a saved Memory Match time; 0 when it's past, odd or too far off."""
+    """Seconds until a saved Memory Match time; 0 when it's past, not a number or too far off."""
     try:
         left = float(at) - time.time()
     except (TypeError, ValueError):
@@ -1205,7 +1241,7 @@ class App:
         self.pop_biomes, self.pop_due, self.pop_list = set(), None, {}
         self.pop_left = None                # left after an interrupted pop
         self.rejoining = False
-        self.resting = False            # main loop napping: alts may take focus
+        self.resting = False            # main loop idle: other accounts may take focus
         self.hunting = False            # Player Hunt wears its own aura
         self.hunt_end = -1e9
         self.multi_halt = None
@@ -1217,6 +1253,7 @@ class App:
         self.block_path = None
         self.block_lock = threading.Lock()
         self.got_past_block = False  # real animation loaded: reopen
+        self.log_told = None         # the Watch a stale Roblox log was shown for
         self.merchant_due = None
         self.merchant_at = 0.0
         self._merchant_posted = {}
@@ -1238,6 +1275,8 @@ class App:
         self.equip_busy_at = 0.0    # so our own equip isn't clipped as a roll
         self.abyssal_at = -1e9      # nor the Abyssal swap for a walk
         self.aura_logged = (None, 0.0)
+        self.worn = set()           # auras worn this session: one worn again was put back on, not rolled
+        self.br_used, self.br_try = {}, {}   # SC/BR use times and retries, checked for a biome after
         self.run_wall = 0.0
         self.equip_fails = 0
         self.joined_at = 0.0
@@ -1295,6 +1334,12 @@ class App:
         self._stats_card(self.pages['biomes'])
         self._biomes_page(self.pages['biomes'])
         self._dashboard(self.pages['dashboard'])
+        try:                                            # what the web page has and this window lacked
+            import tk_more
+            self.more = tk_more.More(self)
+        except Exception as e:
+            self.more = None
+            note('ui', 'WARN more_settings_off type=%s msg="%s"' % (type(e).__name__, e))
         if self.eden_on.get() and self.fish_on.get():
             self.fish_on.set(False)                     # both on: keep Eden
         self.eden_on.trace_add('write', lambda *a: self._one_of(self.eden_on, self.fish_on, 'Auto fishing'))
@@ -1314,6 +1359,7 @@ class App:
         self.updating = self.ran = False
         self.check_update()
         threading.Thread(target=self._fetch_auras, daemon=True).start()
+        threading.Thread(target=shop.ocr_ok, daemon=True).start()   # loads the screen reader now, not on Start
 
     def _fetch_auras(self):
         self._sync_clock()
@@ -1399,6 +1445,8 @@ class App:
             return
         for page in self.pages.values():
             page.pack_forget()
+        if getattr(self, 'more', None):
+            self.more.refresh()
         self.pages[key].pack(fill='x', pady=(0, 24))
         _, title, sub = next(p for p in PAGES if p[0] == key)
         self.page_title.configure(text=title)
@@ -1426,7 +1474,7 @@ class App:
                 opts.pack(fill='x')
             else:
                 opts.pack_forget()
-                slot.configure(height=1)        # or an emptied frame keeps its old size
+                slot.configure(height=1)        # else an emptied frame keeps its old size
             self.root.after_idle(self._fit_window)
         var.trace_add('write', show)
         show()
@@ -1634,7 +1682,8 @@ class App:
                                       'fischl_on')
         rule(box)
         self.chalice_on = self._toggle(box, 'Auto Chalice', 'Offers at the Grail in each new biome for its boost',
-                                       'chalice_on')
+                                       'chalice_on', ask=lambda: messagebox.askyesno('Auto Chalice', chalice.WARN,
+                                                                                     icon='warning', parent=self.root))
         picked = self.cfg.get('chalice_biomes', list(chalice.BOOST))
         self.chalice_pick = {b: tk.BooleanVar(value=b in picked) for b in chalice.BOOST}
         self.chalice = chalice.Boost(self.cfg.get('chalice_active'), self.cfg.get('chalice_until', 0))
@@ -1700,7 +1749,7 @@ class App:
         self.craft_rows[name] = row
 
     def _craft_set(self, name, on):
-        """Tick or untick a craft item; the names are kept in craft_names, commas between."""
+        """Tick or untick a craft item. Names are kept in craft_names, comma separated."""
         names = [n for n in self._craft_picked() if n != name] + ([name] if on else [])
         if on and name not in self.craft_rows:
             self._craft_row(name)
@@ -2371,7 +2420,7 @@ class App:
         post_event(url, 'Test from MMacro', 'Your webhook works', EMBED_GOOD,
                    on_error=lambda m: self._set(toast=m), on_ok=lambda: self._set(ok='Test sent to Discord'))
 
-    # ---------------------------------------------------------- biome counts
+    # ---- biome counts
     def _biomes_page(self, parent):
         box = card(parent, fill='x')
         head = tk.Frame(box, bg=PANEL)
@@ -2413,7 +2462,7 @@ class App:
         box = card(parent, fill='x', padx=16, pady=10)
         self.fish_on = self._toggle(box, 'Auto fishing', 'Walks to the ocean and fishes', 'fish_on')
         rule(box)
-        self.fish_vip = self._toggle(box, 'VIP', 'Untick if you don\'t own VIP', 'fish_vip')
+        self.fish_vip = self._toggle(box, 'VIP', 'Untick if you don\'t own the VIP pass (VIP+ alone walks at normal speed)', 'fish_vip')
         rule(box)
         self.walk_abyssal = self._toggle(box, 'Abyssal for walks',
                                          'Wears Abyssal Hunter for the walks to Stella, Lime and Jake, then takes it off (VIP only)',
@@ -2564,7 +2613,8 @@ class App:
         s.save(time.monotonic())
         if final:
             s.end = time.monotonic()
-        note('stats', '%s %s' % ('run_stats' if final else 'stats', stats.line(s.summary(time.monotonic()))))
+        note('stats', '%s %s mem_mb=%d window_mb=%d' % (('run_stats' if final else 'stats',
+                                                       stats.line(s.summary(time.monotonic()))) + game.memory_mb()))
         self._set(stats=True)
 
     def _merchant_card(self, parent):
@@ -2705,7 +2755,7 @@ class App:
                 for m, items in self.buy_lists.items()}
 
     def _fit_window(self):
-        """The window keeps its size and the page scrolls; kept for its many callers."""
+        """No-op: the window keeps its size and the page scrolls."""
 
     def _row(self, parent, label, hint, widget, **pack):
         row = tk.Frame(parent, bg=PANEL)
@@ -2726,9 +2776,9 @@ class App:
                   ipady=6)
         return var
 
-    def _toggle(self, parent, label, hint, key):
+    def _toggle(self, parent, label, hint, key, ask=None):   # ask: called before turning on, False keeps it off
         var = tk.BooleanVar(value=bool(self.cfg.get(key)))
-        self._row(parent, label, hint, lambda r: Check(r, var))
+        self._row(parent, label, hint, lambda r: Check(r, var, ask=ask))
         return var
 
     def _buttons(self, parent):
@@ -2866,7 +2916,7 @@ class App:
 
     def _open_clips(self):
         os.makedirs(clipper.CLIP_DIR, exist_ok=True)
-        os.startfile(clipper.CLIP_DIR)
+        plat.open_path(clipper.CLIP_DIR)
 
     def _correct_aura(self, quiet=False):
         """Turn what was typed into a real aura name (typos, partial, any case)."""
@@ -2927,6 +2977,7 @@ class App:
             return 10
 
     def _oops(self, kind, value, tb):
+        note('run', 'ERROR ui_error type=%s msg="%s"' % (kind.__name__, value))
         try:
             self.phase('%s: %s' % (kind.__name__, value), BAD)
         except Exception:
@@ -2939,10 +2990,10 @@ class App:
 
     def _poll_hotkeys(self):
         """Windows can silently drop a hook, but not this."""
-        state, was = ctypes.windll.user32.GetAsyncKeyState, {}
+        was = {}
         while not self._closing:
             for vk, key in ((0x70, keyboard.Key.f1), (0x71, keyboard.Key.f2)):
-                held = bool(state(vk) & 0x8000)             # 'pressed since' bit fails over RDP
+                held = plat.key_down(vk)                    # 'pressed since' bit fails over RDP
                 if held and not was.get(vk) and not getattr(self, '_capturing', False):
                     self.on_key(key)
                 was[vk] = held
@@ -2960,9 +3011,11 @@ class App:
                 return True
             self._last_hotkey[which] = now
             note('run', 'hotkey key=F%d' % (1 if which == 'start' else 2))
+            if which == 'start' and getattr(getattr(self, 'bg_worker', None), 'same', False):
+                return True                                 # the main MMacro sends Start with its settings
             if which == 'stop':
                 started = now - getattr(self, 'started_at', -1e9)
-                if ctypes.windll.user32.GetAsyncKeyState(0x70) & 0x8000 or started < F2_GRACE_S:
+                if plat.key_down(0x70) or started < F2_GRACE_S:
                     note('run', 'WARN hotkey_f2_ignored f1_held_or_just_started=true since_start_s=%.2f' % started)
                     return True                             # a key that sends F1 and F2 together
                 self.stop_why = 'F2 pressed'
@@ -2990,7 +3043,7 @@ class App:
         """Buttons are already auto: say so, then ask."""
         import points as gui
         size = game.window_size()
-        if size in gui.sizes():
+        if gui.stored(*size):
             name = gui.NAMES.get(size, 'a common size')
             text = ('Your Roblox window is %s (%dx%d). MMacro knows every button exactly at this size, so they '
                     'already work.' % ((name,) + size))
@@ -3077,7 +3130,8 @@ class App:
                     path = self.cache.cache() or ''
                     bad = merchant_cache.unreadable(path) if path else []
                     note('merchant', 'ERROR cache_unreadable type=%s msg="%s" path="%s"%s' % (
-                        type(e).__name__, e, path.replace(merchant_cache.LOCAL, '%LOCALAPPDATA%'),
+                        type(e).__name__, e,
+                        path.replace(merchant_cache.LOCAL, '%LOCALAPPDATA%') if plat.WIN else path.replace(plat.HOME, '~'),
                         ' locked=[%s]' % ','.join(bad) if bad else ''))
                     said = True
                 if not posted and self.running and self.merchant_detect:
@@ -3128,12 +3182,12 @@ class App:
         self.blocked, self.block_path = {}, None
 
     def loaded_already(self, blocked=None):
-        """True if Roblox loaded a real animation before the block (it won't reread it until reopened)."""
+        """True if a real animation loaded before the block, so a reopen is needed."""
         blocked = self.blocked if blocked is None else blocked
         starts = []
         for p in game.roblox_processes():
             try:
-                if p.name().lower() == 'robloxplayerbeta.exe':
+                if plat.is_roblox(p.name()):
                     starts.append(p.create_time())
             except Exception:
                 pass
@@ -3156,7 +3210,9 @@ class App:
                         and time.monotonic() - self.equip_busy_at < 120)
                     or (clipper.norm(aura) in (clipper.norm(ABYSSAL), clipper.norm(self.equip_aura or ''))
                         and time.monotonic() - self.abyssal_at < 120))
-            if self.clipper and last_aura is not None and aura != '_None_' and not ours:
+            ours = ours or clipper.norm(aura) in self.worn         # worn before: put back on, not rolled
+            self.worn.update((clipper.norm(aura), clipper.norm(last_aura or '')))
+            if self.clipper and self.clip_on.get() and last_aura is not None and aura != '_None_' and not ours:
                 self.clip_aura(aura, line)
             if self.equip_aura and not self.hunting and clipper.norm(aura) != clipper.norm(self.equip_aura):
                 note('equip', 'aura_changed worn="%s" reequip="%s"' % (aura, self.equip_aura))
@@ -3195,7 +3251,7 @@ class App:
 
         def done(path):
             if path:
-                how = 'Clipped using hotkey' if path is True else 'clips\\%s' % os.path.basename(path)
+                how = 'Clipped using hotkey' if path is True else os.path.join('clips', os.path.basename(path))
                 post_event(self.url, 'Aura Clipped - %s' % aura, '', colour, 'Clip',
                            [('Rarity', odds, True), ('Biome', pretty(self.biome_now) or '-', True), ('Clip', how, True)],
                            shot=shot)
@@ -3220,8 +3276,12 @@ class App:
                 self._apply(self.updates.get_nowait())
         except queue.Empty:
             pass
-        except tk.TclError:
-            return
+        except tk.TclError as e:            # one update that failed must not stop all later ones (the web page waits on them)
+            try:
+                self.root.winfo_exists()
+            except tk.TclError:
+                return                      # the app is closing
+            note('run', 'ERROR update_failed type=TclError msg="%s"' % e)
         except Exception as e:
             self._oops(type(e), e, None)
         self.root.after(50, self._pump)
@@ -3312,9 +3372,10 @@ class App:
         if self.updating or self.ran or version_tuple(tag) <= version_tuple(VERSION):
             return
         folder = os.path.dirname(sys.executable)
-        if not can_write(folder):
-            if messagebox.askyesno(TITLE, "MMacro %s is out, but this folder can't be written to:\n%s\n\n"
-                                   'Open the download page?' % (tag.lstrip('v'), folder), parent=self.root):
+        if not plat.WIN or not can_write(folder):
+            why = "this folder can't be written to:\n%s" % folder if plat.WIN else "it can't update itself on this system."
+            if messagebox.askyesno(TITLE, "MMacro %s is out, but %s\n\n"
+                                   'Open the download page?' % (tag.lstrip('v'), why), parent=self.root):
                 webbrowser.open(RELEASE_PAGE)
             return
         if not messagebox.askyesno(TITLE, 'MMacro %s is out (you have %s).\n\nUpdate now? It restarts by itself.'
@@ -3338,7 +3399,7 @@ class App:
                     os.remove(new)
                 except OSError:
                     pass
-                self._set(phase='update failed: %s' % e, colour=BAD, action='idle')
+                self._set(phase='update failed: %s' % e, colour=BAD, action='idle', toast='Update failed: %s' % e)
         threading.Thread(target=run, daemon=True).start()
 
     # ---------------------------------------------------------------- actions
@@ -3355,7 +3416,7 @@ class App:
         self.reconnect_on = bool(self.auto_reconnect.get())
         self.idle_only = self.idle_now()
         self.played = False
-        self.br_used, self.br_try = None, 0
+        self.br_used, self.br_try = {}, {}
         self.browser_rejoin = bool(self.rejoin_browser.get())
         self.speed = speed_of(self.pc_speed.get())
         if self.reconnect_on and not game.deeplink(self.server_link):
@@ -3371,6 +3432,11 @@ class App:
             self.refused('Roblox is running as administrator, so Windows will not let the macro press keys or click '
                          'in it.\n\nClose Roblox and open it normally (not with "Run as administrator", and with no '
                          'compatibility setting that runs it as administrator), then press Start again.')
+            return
+        if not shop.ocr_ok():
+            self.phase('MMacro\'s files are broken', BAD)
+            self.refused('MMacro can\'t read the screen: some of its files are from different versions (an update '
+                         'did not finish).\n\nClose MMacro, download it again and unzip it into a new, empty folder.')
             return
         self.merchant_detect = bool(self.merchant_on.get())
         if self.merchant_detect and not merchant_cache.cache_found():
@@ -3417,6 +3483,8 @@ class App:
                 self.craft_stage = 'cauldron'
             else:
                 note('craft', 'WARN craft_hp_off reason="buying Lucky Potions needs Auto fishing"')
+                self._set(toast='Auto Heavenly Potion is off for this run: buying Lucky Potions needs Auto fishing. '
+                                'Turn Auto fishing on, or turn Buy Lucky Potions off.')
         self.pop_list, self.pop_due, self.pop_left = self.pop_items(), None, None
         self.pop_biomes = set(self.pop_list) if self.pop_on.get() else set()
         self.clip_min = clip_floor(self.clip_from.get())
@@ -3435,8 +3503,9 @@ class App:
         if self.equip_on.get() and not self.equip_aura:
             note('equip', 'WARN equip_off reason="aura not in list"')
         self.equip_due = time.monotonic() if self.equip_aura else None
-        self.crack_on, self.in_dimension = bool(self.eden_on.get()), True
-        self.eden_leave, self.eden_back = set(game.load_settings().get('eden_leave') or []), False
+        self.crack_on, self.in_dimension = bool(self.eden_on.get()), not self.eden_on.get()
+        self.eden_leave = set(game.load_settings().get('eden_leave') or [])
+        self.eden_back = self.crack_on              # Start: Portable Crack to Eden's dimension (waits out picked biomes)
         self.run_wall, self.equip_busy_at, self.equip_fails = time.time(), -EQUIP_GAP_S, 0
         self.start_biomes(self.url)
         try:
@@ -3463,7 +3532,7 @@ class App:
             return
         self._refusing = True
         text = why[:1].upper() + why[1:]
-        self.gave_up = 'Cannot start: ' + text.split('\n')[0]        # Background mode: the main MMacro shows it
+        self.gave_up = 'Cannot start: ' + text.split('\n')[0]        # In Background mode the main MMacro shows this
         self.notice(self.gave_up, BAD, 8000)
         try:
             self._over_roblox(lambda: messagebox.showwarning('Cannot start', text, parent=self.root))
@@ -3493,7 +3562,7 @@ class App:
 
     def _guard(self):
         """Runs until Stop; restarts after a crash."""
-        ctypes.windll.kernel32.SetThreadExecutionState(0x80000003)
+        plat.keep_awake(True)
         try:
             for k in itertools.count():
                 try:
@@ -3530,7 +3599,7 @@ class App:
             self.stop_why = 'macro crashed: %s' % type(e).__name__
             raise
         finally:
-            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
+            plat.keep_awake(False)
             self.running = False
             if not getattr(self, 'stop_why', ''):
                 self.stop_why = 'run ended by itself (see logs.txt)'
@@ -3572,6 +3641,7 @@ class App:
             self.need_rejoin = 'Roblox is not running'
         elif self.merchant_detect and self.reconnect_on and self.loaded_already():
             note('merchant', 'WARN merchant_preloaded action=reopen_roblox at=start')
+            self._set(toast=MERCHANT_REOPEN_TOAST)
             game.close_roblox()
             self.need_rejoin = 'a merchant was loaded before the block'
         self.got_past_block = False
@@ -3594,7 +3664,8 @@ class App:
         catching = lambda: halt() or self.merchant_due is not None                        # only a merchant presses Exit
         fishing_now = lambda: bool(self.fisher and self.fisher.at_spot and self.fisher.line_out)
         def fisher(say, report, vip=None):
-            f = fishing_paths.make_fisher(vip=bool(self.fish_vip.get()) if vip is None else vip,
+            fast = vip is None and clipper.norm(self.equip_aura or '') == clipper.norm(ABYSSAL)   # its own aura on
+            f = fishing_paths.make_fisher(vip=bool(self.fish_vip.get()) if vip is None else vip, abyssal=fast,
                                           sell_every=0 if self.fish_full_check.get() else self.sell_every(),
                                           sell_amount=self.sell_amount(), sell_all=bool(self.fish_sell_all.get()),
                                           full_check=bool(self.fish_full_check.get()), say=say, report=report)
@@ -3641,6 +3712,7 @@ class App:
                     and not (self.fisher and self.fisher.line_out) and not stays(self.biome_now)):
                 self.got_past_block = False
                 note('merchant', 'WARN merchant_preloaded action=reopen_roblox at=run')
+                self._set(toast=MERCHANT_REOPEN_TOAST)
                 game.close_roblox()
                 time.sleep(game.CLOSED_SETTLE_S)            # closing Roblox can swallow it
                 self.need_rejoin = REOPEN_WHY
@@ -3648,7 +3720,7 @@ class App:
             self.check_in_game()
             if self.need_rejoin:
                 continue
-            # not fishing: Roblox may be behind your windows, or you may be playing (opening windows)
+            # not fishing: Roblox may be behind your windows, or you may be playing in it
             shown = self.fisher is not None or (game.roblox_in_front() and game.user_idle_s() >= STRAY_QUIET_S)
             if time.monotonic() >= stray_due and not busy() and not fishing_now() and shown:
                 stray_due = time.monotonic() + STRAY_EVERY_S
@@ -3714,6 +3786,9 @@ class App:
                 self.between_fish(busy, 'multi', 'alt Anti-AFK due', lambda: [
                     note('multi', 'Anti-AFK: alt %d %s (between fish)' % (pid, 'kept active' if ok else 'skipped'))
                     for pid, ok in multi_tools.afk_now(busy)])
+            if (getattr(self, 'abyssal_on', False) and not busy()          # a walk cut short (merchant) left it on
+                    and time.monotonic() >= getattr(self, 'abyssal_retry', 0)):
+                self.between_fish(busy, 'equip', 'taking Abyssal Hunter off', lambda: self.abyssal_off(busy))
             if (self.equip_due is not None and time.monotonic() >= self.equip_due and not busy()):
                 self.between_fish(busy, 'equip', 'putting %s back on' % self.equip_aura, self.equip_turn)
             if (self.memory_due is not None and time.monotonic() >= self.memory_due and not busy()
@@ -3784,7 +3859,7 @@ class App:
                 afk_due = time.monotonic() + (AFK_EVERY_S if self.jump() else AFK_RETRY_S)
             self.resting = True
             self.nap(LOOK_EVERY_S)
-            with game.INPUT_LOCK:       # an alt's SC + BR visit finishes first
+            with game.INPUT_LOCK:       # an alt's visit finishes first
                 self.resting = False
 
         multi_fish.ON = False
@@ -3899,7 +3974,7 @@ class App:
         return 'Summary', self.phase_text or 'Running', fields
 
     def _summary_due(self, last):
-        """Sends the summary (Discord page) when it is due. Returns when it last went."""
+        """Send the summary to Discord when it is due. Returns the time it last went."""
         cfg = game.load_settings()
         if cfg.get('summary_on') is not True:
             return time.monotonic()
@@ -3932,6 +4007,10 @@ class App:
                     why = watch.trouble()
                 except Exception:
                     why = None
+                if getattr(watch, 'told_idle', False) and self.log_told is not watch and game.roblox_running():
+                    self.log_told = watch                   # once per client
+                    self._set(toast=LOG_IDLE_TOAST)
+                    post_event(self.url, 'Roblox log not written', LOG_IDLE_TOAST, EMBED_BAD, 'Connection')
                 if why:
                     self.need_rejoin = why
                     try:
@@ -3997,7 +4076,7 @@ class App:
             back = self._reconnect()
         finally:
             self.rejoining = False
-            gone = time.monotonic() - out          # SC/BR cooldowns don't run while out of the game
+            gone = time.monotonic() - out          # item cooldowns don't run while out of the game
             self.item_due = {t: due + gone for t, due in getattr(self, 'item_due', {}).items()}
         return back
 
@@ -4014,6 +4093,10 @@ class App:
         frozen = (why or '').startswith(game.FROZEN) and game.deeplink(self.server_link)
         if not self.reconnect_on and not public and not frozen:
             return self.wait_for_game(why or '')
+        if (why or '').startswith('disconnected (') and not game.roblox_running():
+            note('connection', 'closed_wait wait_s=%d' % CLOSED_WAIT_S)
+            if not self.nap(CLOSED_WAIT_S):
+                return False
         note('connection', 'reconnect_start reason="%s"' % (why or ''))
         self.tell('Reconnecting', capital(why), EMBED_BAD, 'Connection')
         k, no_window = -1, 0
@@ -4025,7 +4108,7 @@ class App:
             failed = ''
             try:
                 ok = game.rejoin(self.server_link, stop=lambda: game.ABORT, browser=self.browser_rejoin,
-                                 frozen=k > 0 or public or (why or '').startswith(game.FROZEN),
+                                 frozen=why if why == game.ASKED else k > 0 or public or (why or '').startswith(game.FROZEN),
                                  join_s=game.JOIN_SLOW_S if k > 0 else game.JOIN_S,
                                  say=lambda m: (note('connection', m), self._set(phase='reconnecting - %s' % m.split()[1 if m.split()[0] in LEVELS else 0].replace('_', ' '), colour=DIM)))
                 self.beat = time.monotonic()
@@ -4081,7 +4164,7 @@ class App:
         return False
 
     def wait_in_game(self, limit=IN_GAME_S):
-        """True once in game. No log or no aura counts after 20 s off the title screen."""
+        """True once in game. Also True after 20 s with no log and no Play button."""
         end, clicked, clear_since = time.monotonic() + limit, 0.0, None
         watch = game.Watch()
         while time.monotonic() < end and not game.ABORT:
@@ -4158,7 +4241,7 @@ class App:
             note('daily', 'WARN clock_sync_failed using=pc_clock msg="%s"' % e)
 
     def daily_later(self):
-        """Daily rewards after the first reset and camera squaring since joining: the window shows late."""
+        """Claim daily rewards after the first reset and camera squaring. The window shows late after joining."""
         game.after_align = self.claim_daily
         self.daily_by = time.monotonic() + DAILY_LATE_S
 
@@ -4259,7 +4342,7 @@ class App:
                 self.in_dimension, self.eden_back = False, True
         elif not away and self.eden_back:
             self.eden_back = False
-            self.use_crack(halt, 'the biome changed to %s' % (pretty(self.biome_now) or 'unknown'))
+            self.use_crack(halt, 'to Eden\'s dimension, biome %s' % (pretty(self.biome_now) or 'unknown'))
 
     def use_crack(self, halt, why):
         """Portable Crack back to Eden's spawn. True once used."""
@@ -4270,6 +4353,7 @@ class App:
             self.eden_back = True
             return False
         say('crack_use reason="%s"' % why)
+        self.eden_back = False
         shop.why = ''
         try:
             self.moved_at = time.monotonic()            # to Eden's dimension: not on the spawn pad
@@ -4288,7 +4372,7 @@ class App:
         note('fishing', why)
         self.fisher.pause = self.fisher.hold = False
         try:
-            if not self.fisher.at_spot:                             # may have been mid-sale at Flarg
+            if not self.fisher.at_spot:                             # may have been mid-sale at the shop
                 fishing.fclick('fishingMinigameResultCloseButton', 0.2)    # a catch left up covers the shop too
                 fishing.points.click('fishingShopCloseButton', 0.2)
                 fishing.points.leave_dialogue(skip=True)
@@ -4306,7 +4390,7 @@ class App:
                         break
                     time.sleep(0.2)
                 else:
-                    fishing.fclick('fishingMinigameResultCloseButton', 0.2)    # unread: a centred catch window
+                    fishing.fclick('fishingMinigameResultCloseButton', 0.2)    # state not read: close the centred catch window
         except Exception as e:
             note('merchant', 'ERROR reel_in_failed type=%s msg="%s"' % (type(e).__name__, e))
         self.fisher.line_out = False
@@ -4410,7 +4494,7 @@ class App:
                     note('craft', 'crafted_notification item="%s"' % (name or 'unreadable'))
                     stage = self.craft_stage
                     if (name in ('Heavenly Potion', '') and stage == 'wait'     # its Auto is the only one on
-                            or name == 'Heavenly Potion' and stage == 'cauldron'):  # Auto lit before a failed visit
+                            or name == 'Heavenly Potion' and stage == 'cauldron'):  # Auto started before a failed visit
                         self.crafted(shot)
                     else:
                         owed = owed or (name in ('Heavenly Potion', '') and stage == 'buy')
@@ -4474,7 +4558,7 @@ class App:
         self.lucky_done(halt)
 
     def lucky_done(self, halt):
-        """After a buy (its own trip or a sell trip): the cauldron's Auto takes them in; short: buy trips later."""
+        """After a buy: the cauldron's Auto takes them in. A short buy is retried later."""
         if self.fisher.bought:                          # even if a merchant cut the walk back short
             note('craft', 'lucky_bought n=%d' % self.fisher.bought)
             self.tell('Bought Lucky Potions', '%d at Captain Flarg, for the next Heavenly Potion' % self.fisher.bought,
@@ -4523,11 +4607,15 @@ class App:
             return
         say = lambda m: note('equip', m)
         self.abyssal_at = time.monotonic()
-        if self.equip_aura and clipper.norm(self.equip_aura) != clipper.norm(ABYSSAL):
-            self.abyssal_on = not equip.equip(self.equip_aura, halt, say)
-        else:
-            self.abyssal_on = not equip.unequip(ABYSSAL, halt, say)
+        try:
+            if self.equip_aura and clipper.norm(self.equip_aura) != clipper.norm(ABYSSAL):
+                self.abyssal_on = not equip.equip(self.equip_aura, halt, say)
+            else:
+                self.abyssal_on = not equip.unequip(ABYSSAL, halt, say)
+        except game.NotFocused as e:
+            say('WARN abyssal_off_skipped reason="%s"' % e)
         self.abyssal_at = time.monotonic()
+        self.abyssal_retry = self.abyssal_at + (0 if halt() else 300)     # a failed one is tried again later, not every pass
 
     def cauldron_turn(self, halt):
         say = lambda m: note('craft', m)
@@ -4593,8 +4681,7 @@ class App:
                     self.craft_at = max(self.craft_at, later)
 
     def quest_start(self):
-        """Only the first Start since the app opened goes straight to the board. A later one (often a stop to join
-        a biome by hand) keeps the board schedule and the quests it read."""
+        """The first Start since the app opened goes straight to the board. Later ones keep the board schedule."""
         if not self.quest_fresh:
             return
         self.quest_fresh = False
@@ -4730,7 +4817,7 @@ class App:
                 n = self.quest_tried.get(key)
                 if k == 'delivery' and 'delivery' in picked and n != 0 and (n or 0) < 2:
                     who = questboard.npc(task)
-                    if vip and self.walk_abyssal.get() and who in ('Lime', 'Jake'):     # Stella's stays as it is
+                    if vip and self.walk_abyssal.get() and who in ('Lime', 'Jake'):     # Stella's keeps the current aura
                         self.abyssal_on = equip.equip(ABYSSAL, busy, lambda m: note('equip', m))
                     try:
                         how = questboard.deliver(who, busy, vip, say, abyssal=getattr(self, 'abyssal_on', False))
@@ -4739,13 +4826,15 @@ class App:
                     if how:
                         # 0 = may have gone through: never walked again nor dismissed
                         # 2 clear fails = dismissed on the next visit
-                        # ponytail: a delivery with no hand-over choice stays taken till the player acts
+                        # ponytail: a delivery with no hand-over choice waits for the player
                         self.quest_tried[key] = (n or 0) + 1 if how == 'failed' else 0
                         self.quest_due = time.monotonic() + QUEST_SOON_S
                         self.quest_look_board = True
                 elif k == 'resonance' and 'resonance' in picked and questboard.res_wanted(title, task):
                     biome = grail.biome_for(title, task)
-                    if grail.biome_is(self.biome_now or grail.current_biome(), biome):
+                    if questboard.was_offered(biome):
+                        say('resonance_offered biome=%s title="%s" then=claim' % (biome, title))
+                    elif grail.biome_is(self.biome_now or grail.current_biome(), biome):
                         self.grail_wait = None
                         on = lambda: grail.biome_is(self.biome_now, biome)     # never up there once it's over
                         if grail.offer(lambda: busy() or not on(), say, grail.item_for(task), vip=vip):
@@ -4766,7 +4855,7 @@ class App:
                 elif k == 'player' and 'player' in picked:
                     if self.fisher:
                         self.fisher.lost()
-                    # the hunt switches servers itself: only a real Stop ends it, not the disconnect it causes
+                    # the hunt switches servers itself: only a Stop ends it, not the disconnect
                     self.hunting = True
                     try:                                # halt() also beats: the stall watchdog would end a hunt
                         why = questboard.hunt_players(lambda: setattr(self, 'beat', time.monotonic()) or game.ABORT,
@@ -4822,7 +4911,12 @@ class App:
         picked = {n for n, v in self.chalice_pick.items() if v.get()}
         if not self.chalice.due(b, picked) or time.monotonic() < self.chalice_at:
             return ''
-        return b if self.chalice_tries.get((b, self.biome_at), 0) < CHALICE_TRIPS else ''
+        k = (b, self.biome_at)
+        late = time.time() - self.biome_at if self.biome_at else 0
+        if b in CHALICE_SHORT and late > CHALICE_LATE_S and self.chalice_tries.get(k, 0) < CHALICE_TRIPS:
+            self.chalice_tries[k] = CHALICE_TRIPS
+            note('chalice', 'chalice_too_late biome="%s" since_s=%d' % (pretty(b), late))
+        return b if self.chalice_tries.get(k, 0) < CHALICE_TRIPS else ''
 
     def chalice_turn(self, busy):
         """To the Grail with the biome's item; a missed offer goes again while the biome lasts."""
@@ -4855,8 +4949,9 @@ class App:
             say('WARN chalice_missed biome="%s" trip=%d/%d' % (pretty(b), self.chalice_tries[k], CHALICE_TRIPS))
 
     def chalice_done(self, b):
-        """An offer went in: the biome joins the boost, the hour starts again, a Resonance quest needs no walk."""
+        """An offer went in: the biome joins the boost and the hour starts again."""
         self.chalice.offered(b)
+        questboard.offered(b)
         try:
             game.save_settings(self.chalice.saved())
         except Exception:
@@ -4958,13 +5053,15 @@ class App:
                       EMBED_BAD, 'Selector')
         elif outcome == 'used':
             self.selector_due = now + selector.EVERY_S
+            for t in (game.BR, game.SC):                # the biome it set blocks them a while
+                self.item_due[t] = max(self.item_due.get(t, 0.0), time.monotonic() + SELECTOR_ITEMS_S)
             self.tell('Biome Selector used', '%s (%s)' % (pretty(biome), drive), EMBED_GOOD, 'Selector')
         elif outcome == 'recharging':
             self.selector_due = now + wait + ITEM_SPARE_S
             say('selector_recharging retry_s=%d' % (wait + ITEM_SPARE_S))
         elif outcome == 'stopped':
             self.selector_due = now
-            self.selector_stray = 3                     # its window may be up still, hidden from the close
+            self.selector_stray = 3                     # its window may still be up, hidden from the close
         elif outcome == 'refused':
             self.selector_due = now + SELECTOR_REFUSED_S
         elif outcome == 'unstable':
@@ -4974,21 +5071,20 @@ class App:
             self.tell('Biome Selector stopped', 'Unknown outcome: %s' % outcome, EMBED_BAD, 'Selector')
 
     def br_landed(self):
-        """A used Biome Randomizer starts a biome. If none did, it was on cooldown: retry soon (it is never used up).
+        """A used SC or BR starts a biome. If none did, it was on cooldown: retry soon (neither is used up).
         After BR_AGAIN_S (it rolled the biome already on), the normal wait."""
-        used = getattr(self, 'br_used', None)
-        if used is None or time.time() - used < BR_CHECK_S:
-            return
-        self.br_used = None
-        if self.biome_at >= used:
-            self.br_try = 0
-        elif self.br_try < len(BR_AGAIN_S):
-            wait = BR_AGAIN_S[self.br_try]
-            self.br_try += 1
-            self.item_due[game.BR] = time.monotonic() + wait
-            note('items', 'WARN br_no_biome_change try=%d again_s=%d' % (self.br_try, wait))
-        else:
-            self.br_try = 0
+        for t, used in list(self.br_used.items()):  # ponytail: SC and BR in one pass share the biome that started
+            if time.time() - used < BR_CHECK_S:
+                continue
+            del self.br_used[t]
+            tries = self.br_try.get(t, 0)
+            if self.biome_at >= used or tries >= len(BR_AGAIN_S):
+                self.br_try[t] = 0
+                continue
+            self.br_try[t] = tries + 1
+            self.item_due[t] = time.monotonic() + BR_AGAIN_S[tries]
+            note('items', 'WARN %s_no_biome_change try=%d again_s=%d' % (
+                'br' if t == game.BR else 'sc', tries + 1, BR_AGAIN_S[tries]))
 
     def items_due(self):
         """True when an item is due and no 'Doesn't use in' biome is on; a hold posts once per biome."""
@@ -5024,8 +5120,8 @@ class App:
                 self.item_miss[t] = 0 if t in got else self.item_miss.get(t, 0) + 1
                 self.item_due[t] = done + (ITEM_EVERY_S[t] + ITEM_SPARE_S if t in got else
                                            min(ITEM_RETRY_S * 2 ** (self.item_miss[t] - 1), ITEM_EVERY_S[t]))
-            if game.BR in got:
-                self.br_used = began
+            for t in got:
+                self.br_used[t] = began
             for t in set(due) - set(tried):
                 say('item_deferred item="%s" until=%s' % (t, cut))
         except Exception as e:
@@ -5117,7 +5213,7 @@ class App:
         if not game.deeplink(link):
             self.refused('Background mode opens Roblox by itself: paste your private server link in Discord and server')
             return
-        self.auto_reconnect.set(True)                       # rejoins by itself
+        self.auto_reconnect.set(True)
         game.ABORT = False
         from webui import settings as ws
         snap = {}
@@ -5131,7 +5227,7 @@ class App:
         if getattr(self, '_bg_busy', False):              # Start pressed again while this one runs
             return
         self._bg_busy = True
-        self.phase('background: checking Windows', DIM)
+        self.phase('background: checking %s' % ('Windows' if plat.WIN else 'this computer'), DIM)
 
         def go():
             try:
@@ -5139,7 +5235,7 @@ class App:
                 note('background', bgmode.start_facts(cfg, f))
                 hard = [t for fix, t in bgmode.problems(cfg, f) if not fix]
                 who = bgmode.needs_password(cfg)
-                if who:                                         # F1 can't ask: the window's Start does
+                if who:                                         # F1 can't ask, so the window's Start does it
                     hard.insert(0, 'MMacro needs the password for %s once: press Start in the MMacro window' % who)
                 if hard and not getattr(self, 'webui', None):    # no settings window to fix it in: never lock them out
                     note('background', 'WARN off_no_window why="%s"' % hard[0])
@@ -5176,8 +5272,8 @@ class App:
                     note('background', 'lent accounts=%d window=2' % n)
                 self._set(phase='background: waiting for the Roblox window')
                 asked = time.time()
-                st = bgmode.wait_connected(ts[0], halt=lambda: game.ABORT, since=opened)     # the Roblox here only closes once
-                if st != 'connected':                                       # the window shows
+                st = bgmode.wait_connected(ts[0], halt=lambda: game.ABORT, since=opened)     # the Roblox here closes only once the window shows
+                if st != 'connected':
                     note('background', 'WARN window_not_connected state="%s" waited_s=%.0f' % (st, time.time() - asked))
                     self._bg_refuse('The Background window did not connect (%s). %s' % (st or 'no answer',
                                     ('Restart the PC, sign in with your password (not your PIN), then press Start again.'
@@ -5218,7 +5314,8 @@ class App:
             args = bgmode.needs_admin(game.load_settings(), False)
             if args:
                 time.sleep(8)                       # the sessions sign out first
-                bgmode.elevate(args)
+                if game.load_settings().get('bg_on') is not True:      # turned back on meanwhile: keep its settings
+                    bgmode.elevate(args)
         threading.Thread(target=undo, daemon=True).start()
 
     def bg_swap_changed(self):
@@ -5261,10 +5358,9 @@ class App:
             self.biome_stop.set()
         self.remember()
         self.block_on = False
-        try:                                            # so Roblox gets the real animations back
+        try:            # the block stays: taken out, Roblox loads a merchant while closed and Start must reopen it
             with self.block_lock:
-                if self.blocked or self.cache.ours:
-                    self._unblock({k for ks in merchant_cache.FILES.values() for k in ks} | merchant_cache.OLD_FILES)
+                self._unblock(merchant_cache.OLD_FILES)
         except Exception:
             pass
         try:
@@ -5324,6 +5420,8 @@ def _clear_old_unpacks():
 def only_one():
     """None if we may run, else why not. One per session, one per Windows account (shared logs)."""
     global _one
+    if not plat.WIN:
+        return None if bgmode.WORKER or plat.lock('MMacro') else 'MMacro is already open.'
     k = ctypes.WinDLL('kernel32', use_last_error=True)
     _one = [k.CreateMutexW(None, False, 'Local\\MMacro')]
     if ctypes.get_last_error() == 183:                  # ERROR_ALREADY_EXISTS
@@ -5337,6 +5435,22 @@ def only_one():
                 'Two macros on one account share Roblox\'s logs and MMacro\'s settings, so each RDP needs its own '
                 'Windows account. Log the second RDP into a different account, then open MMacro there.')
     return None
+
+
+def start_problems(app):
+    """macOS: says once what still has to be allowed before the macro can press keys or see the screen."""
+    if not plat.MAC:
+        return
+    try:
+        import plat_mac
+        bad = plat_mac.permissions()
+    except Exception as e:
+        bad = []
+        note('start', 'ERROR permissions_not_read type=%s msg="%s"' % (type(e).__name__, e))
+    if bad:
+        note('start', 'WARN permissions missing="%s"' % ' | '.join(bad))
+        app.phase(bad[0].split(':')[0], BAD)
+        messagebox.showwarning(TITLE, '\n\n'.join(bad))
 
 
 def _bot(app):
@@ -5363,7 +5477,7 @@ def main():
         if not found:
             note('background', 'worker_exit reason="not a background session"')
             sys.exit(0)
-        bgmode.RUN_LOCK = ctypes.WinDLL('kernel32').CreateMutexW(None, False, r'Local\MMacroRun')    # held for good
+        bgmode.RUN_LOCK = plat.WIN and ctypes.WinDLL('kernel32').CreateMutexW(None, False, r'Local\MMacroRun')    # held for good
         messagebox = simpledialog = bgmode.Quiet(note)
     root = tk.Tk()
     why = only_one()
@@ -5382,14 +5496,14 @@ def main():
     app = App(root)
     if bgmode.WORKER:
         root.withdraw()
-        app.notice = lambda text, *a, **kw: note('background', 'notice text="%s"' % text)     # only Roblox shows
+        app.notice = lambda text, *a, **kw: note('background', 'notice text="%s"' % text)     # notices go to the log, not a pop-up
         try:
             import pyi_splash
             pyi_splash.close()
         except ImportError:
             pass
         _bot(app)
-        bgmode.worker_main(sys.modules[__name__], app, found)
+        app.bg_worker = bgmode.worker_main(sys.modules[__name__], app, found)
         root.mainloop()
         return
     if '--tk' not in sys.argv and os.environ.get('MMACRO_TK') != '1':
@@ -5406,6 +5520,7 @@ def main():
     except ImportError:
         pass
     root.after(4000, app.bg_asked)
+    root.after(2000, lambda: start_problems(app))
     root.mainloop()
 
 

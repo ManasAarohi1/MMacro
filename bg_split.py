@@ -8,6 +8,7 @@ import re
 from ctypes import wintypes
 
 import bgmode
+import plat
 
 
 class _Attrs(ctypes.Structure):
@@ -65,6 +66,8 @@ def lend(folder, target, accounts, reader_sid):
     me = bgmode.my_sid()
     if not me or not re.fullmatch(r'S-1(-\d+)+', reader_sid or ''):
         raise OSError('no account to lend the alts to')
+    if not plat.WIN:
+        raise OSError('lending alts needs Windows')
     import msvcrt
     try:
         # me, SYSTEM, Administrators: full. The borrower: read + delete. Nothing inherited.

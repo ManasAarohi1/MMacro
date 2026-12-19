@@ -1,10 +1,10 @@
-"""Imported AHK fishing paths (FishSol / plain AHK .ahk -> fishing_paths.json) walked by MMacro's Fisher.
+"""Imported AHK walks (FishSol or plain .ahk -> fishing_paths.json) for MMacro's Fisher.
 
     make_fisher(**kw)    fishing.Fisher, or PathFisher when fishing_paths.json exists in game.APP_DIR
     import_files(paths)  import .ahk files (FishSol detected by its pathingMode), returns a summary
     status()             what fishing_paths.json holds now
 
-Walk shapes (fishing_paths.json is re-read on EVERY walk, nothing is cached):
+Walk shapes (fishing_paths.json is re-read on every walk, never cached):
     continuous  spawn -> shop (sell) -> spot: MMacro's to_spot with the imported routes
     from_spot   reset, fish walk + spot -> shop, sell, then the back walk (or reset + fish walk)
     from_spawn  reset, spawn -> shop, sell, then the back walk (or reset + fish walk)
@@ -63,9 +63,9 @@ def _route(events):
 def walks():
     """fishing_paths.json as routes {"continuous", "fish", "sell", "back", "from_spot"}, or None (no import).
 
-    fish: the walk to the spot (shop -> spot when continuous); sell: the walk to the shop (from the spot
-    when from_spot); back: shop -> spot after selling, or None (reset and walk fish). A walk the file
-    lacks stays None - never the previous import's."""
+    fish: walk to the spot (shop -> spot when continuous). sell: walk to the shop (from the spot when
+    from_spot). back: shop -> spot after selling, or None (reset, then walk fish). A walk the file lacks
+    stays None, never the previous import's."""
     try:
         data = json.loads(_file().read_text(encoding="utf-8"))
     except Exception:
@@ -171,7 +171,7 @@ class PathFisher(fishing.Fisher):
                 self.rejoin = 'Collection would not open or shut %d times in a row' % game.align_fails
                 self.failsafe('%s: rejoining' % self.rejoin)
             return False
-        if not fishing.walk(route, halt):
+        if not fishing.walk(route, halt, fishing.on_spot):
             return False
         self.at_spot, self.nudged = True, False
         if not self.cast(halt):
@@ -243,7 +243,7 @@ def _save(data):
     """Write the walks, or remove the file once neither is left (MMacro's own walks again)."""
     p = _file()
     if any(data.get(k) for k in FISH_KEYS + SELL_KEYS[:3]):
-        data["continuous_path"] = False         # two separate walks: never spliced as one FishSol take
+        data["continuous_path"] = False         # fish and sell are separate walks, never joined into one continuous walk
         p.write_text(json.dumps(data, indent=2), encoding="utf-8")
     elif p.exists():
         p.unlink()

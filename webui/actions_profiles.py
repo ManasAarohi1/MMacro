@@ -2,7 +2,7 @@
 from webui import settings
 from webui.settings import mod
 
-# your own links, ids and PC are the same whatever you run
+# Own links, ids and PC stay the same in every profile.
 KEEP = ('webhook_url', 'private_server', 'eden_ping', 'pc_speed')
 MAX_NAME, MAX_PROFILES = 30, 30
 
@@ -68,7 +68,7 @@ def _apply(app, got, built_in=False):
     if app.running:
         raise ValueError('stop the macro first')
     skipped = []
-    # offs first: Fishing and Eden (and the two crafters) can't both be on
+    # Turn switches off first: Fishing and Eden (and the two crafters) can't both be on
     for k, v in sorted(got.items(), key=lambda kv: kv[1] is True):
         if k in settings.SETTINGS and (built_in or _mine(k)):
             try:

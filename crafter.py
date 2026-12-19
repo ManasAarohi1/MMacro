@@ -1,4 +1,4 @@
-"""Stella's cauldron: find a recipe, add ingredients, Craft, and read the result, each step checked by sight."""
+"""The cauldron: find a recipe, add ingredients, Craft, and read the result, each step checked by sight."""
 import difflib
 import io
 import re
@@ -53,7 +53,7 @@ def _fit(w, h, ratio):
 
 
 def layout():
-    """Screen boxes (l, t, r, b) and click points (x, y) of the crafting screen, from the client's size."""
+    """Screen boxes (l, t, r, b) and click points (x, y) of the crafting screen, from the window size."""
     l, t, r, b = game.client_box((0.0, 0.0, 1.0, 1.0))
     W, H = r - l, b - t
     o = {}
@@ -154,7 +154,7 @@ def _until(check, seconds, halt):
             return v
         if halt() or t0 >= end:
             return None
-        game.paced(max(0.1, 0.3 - (time.monotonic() - t0) / max(game.PACE, 0.1)))   # a slow read was wait enough
+        game.paced(max(0.1, 0.3 - (time.monotonic() - t0) / max(game.PACE, 0.1)))   # a slow read already used some of the wait
 
 
 def _click(at, twice=False):
@@ -259,7 +259,9 @@ def find_recipe(name, halt, say=print):
     for go in range(TRIES):
         if halt() or not _click(layout()['search'], twice=True):
             return False
-        game.type_term(game.exact(shown)[:-1] if godly else game.exact(shown))     # brothers may carry the god's name
+        # no $ for Godly: brothers may carry the god's name. Typed after a miss: a late paste or an
+        # uncleared box leaves other text there
+        (game._type_keys if go else game.type_term)(game.exact(shown)[:-1] if godly else game.exact(shown))
         game.tap(game.Key.enter)
         game.paced(0.4)
         row = _until(find, STEP_S, halt)
@@ -357,7 +359,7 @@ def turn_auto_on(halt):
             return True                                     # moved but still reads green: blue on this screen
         if now is None:
             return False
-        # 'off': blue read as green, the press turned it off; round again. 'add' unmoved: click lost
+        # 'off': blue was read as green, so the press turned it off. 'add' unmoved: click lost
     return False
 
 
@@ -443,7 +445,7 @@ def auto_start(halt, item='Heavenly Potion', say=print):
         say('WARN add_all_unconfirmed item="%s"' % item)
     step('add_all')
     short = short_lines()
-    if short:                                               # Add Everything by hand fills them: pressed again
+    if short:                                               # Add Everything fills short lines, so press it again
         say('WARN recipe_short item="%s" lines="%s" retry=add_all' % (item, short))
         everything(halt, say)
         short = short_lines()
@@ -576,7 +578,7 @@ def crafted_seen(name='Heavenly Potion'):
         return _seen[1]
     top, bottom = max(0, rows[0] - 20), min(img.shape[0], rows[-1] + 20)
     crop = img[top:bottom]
-    if crop.shape[0] < 400:                                 # small lower line: upscale
+    if crop.shape[0] < 400:                                 # small crop: upscale it to read
         crop = np.asarray(Image.fromarray(crop).resize((crop.shape[1] * 2, crop.shape[0] * 2), Image.LANCZOS))
     text = selector.squash(' '.join(t for t, _, _ in _ocr(crop)))
     want = selector.squash(base(name))

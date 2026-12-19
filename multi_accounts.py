@@ -3,11 +3,14 @@
 """Several Roblox accounts at once: saved sign-ins, launch into one server, keep them running."""
 import base64
 import ctypes
+import hashlib
 import http.client
 import json
 import os
 import random
 import re
+import shutil
+import subprocess
 import threading
 import time
 import traceback
@@ -19,10 +22,11 @@ from ctypes import wintypes
 import psutil
 
 import game
+import plat
 
 PATH = os.path.join(game.APP_DIR, 'accounts.json')
 UA = 'Roblox/WinInet'
-PLAYER = 'robloxplayerbeta.exe'
+PLAYER = 'robloxplayerbeta.exe' if plat.WIN else 'robloxplayer' if plat.MAC else 'sober'
 STAGGER_S = 8.0          # between launches
 RETRY_S = 60.0           # after a failed launch
 POLL_S = 5.0
@@ -36,6 +40,8 @@ STREAK = {}              # user_id -> restarts in a row without getting into the
 KEPT = ('priority', 'last_once', 'bad', 'cap')     # per-account launch fields saved with the account
 MARK = '796379'          # browsertrackerid start: our alt clients, for orphan cleanup
 _mutex = None
+SECRETS = os.path.join(plat.data_dir(), 'secrets')     # sign-ins where there is no keyring (not Windows)
+ONE_ONLY = 'several Roblox at once is not available on this system: Sober runs one'
 _launching = threading.Lock()
 
 
@@ -54,11 +60,58 @@ def _dpapi(data, enc):
         ctypes.windll.kernel32.LocalFree(out.p)
 
 
+def _keyring(key, secret=None):
+    """macOS Keychain or libsecret: keeps `secret` under key, or reads it back. None when it can't."""
+    if plat.MAC:
+        # ponytail: the sign-in is on security's command line for a moment, it takes it no other way
+        cmd = ['security', 'find-generic-password', '-s', 'MMacro', '-a', key, '-w'] if secret is None else \
+              ['security', 'add-generic-password', '-U', '-s', 'MMacro', '-a', key, '-w', secret]
+        secret = None
+    elif shutil.which('secret-tool'):
+        cmd = ['secret-tool', 'lookup', 'app', 'MMacro', 'id', key] if secret is None else \
+              ['secret-tool', 'store', '--label=MMacro sign-in', 'app', 'MMacro', 'id', key]
+    else:
+        return None
+    try:
+        r = subprocess.run(cmd, input=secret, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.rstrip('\n') if r.returncode == 0 else None
+
+
+def _lock_posix(cookie):
+    key = hashlib.sha256(cookie.encode()).hexdigest()[:32]
+    if _keyring(key, cookie) is not None:
+        return 'keyring:' + key
+    # ponytail: no keyring here, so the sign-in sits in a file only this user can read
+    os.makedirs(SECRETS, mode=0o700, exist_ok=True)
+    with os.fdopen(os.open(os.path.join(SECRETS, key), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
+        f.write(cookie)
+    return 'file:' + key
+
+
+def _unlock_posix(text):
+    kind, _, key = (text or '').partition(':')
+    if not re.fullmatch('[0-9a-f]{32}', key):
+        return ''
+    if kind == 'keyring':
+        return _keyring(key) or ''
+    try:
+        with open(os.path.join(SECRETS, key)) as f:
+            return f.read() if kind == 'file' else ''
+    except OSError:
+        return ''
+
+
 def lock(cookie):
+    if not plat.WIN:
+        return _lock_posix(cookie)
     return 'dpapi:' + base64.b64encode(_dpapi(cookie.encode(), True)).decode()
 
 
 def unlock(text):
+    if not plat.WIN:
+        return _unlock_posix(text)
     if not (text or '').startswith('dpapi:'):
         return ''            # never trust a plain one on disk
     try:
@@ -198,6 +251,8 @@ def import_ram(port=7963, password=''):
 def hold_mutex():
     """Hold Roblox's one-client lock so more clients can open. Call before the first client starts."""
     global _mutex
+    if not plat.WIN:
+        return plat.MAC             # macOS opens another with `open -n`
     if not _mutex:
         _mutex = ctypes.windll.kernel32.CreateMutexW(None, True, 'ROBLOX_singletonEvent') or None
     return bool(_mutex)
@@ -267,7 +322,7 @@ def _ours(pid, mark):
 
 def _new_pid(before, t0, mark, wait=60.0, stable=3.0):
     """New client pid that lives `stable` s (the first one can hand off to a second).
-    One started with `mark` in its command line first: the main's client may restart at the same time."""
+    Prefers one with `mark` in its command line: the main's client may restart at the same time."""
     end, pick, since = time.monotonic() + wait, None, 0.0
     while time.monotonic() < end:
         now = _players()
@@ -337,6 +392,8 @@ def where(e):
 
 
 def _launch(account, link_or_place, uid, job=''):
+    if plat.LINUX:
+        raise OSError(ONE_ONLY)
     if not hold_mutex():                # a new client would close the one before it
         raise OSError(BLOCKED)
     place, code = target(link_or_place, account.get('cookie'))
@@ -344,13 +401,16 @@ def _launch(account, link_or_place, uid, job=''):
     before, t0 = set(_players()), time.time()
     mark = 'browsertrackerid:' + uri.split('browsertrackerid:')[1].split('+')[0]
     try:
-        os.startfile(uri)
-    except OSError:
+        if plat.WIN:
+            os.startfile(uri)
+        else:
+            subprocess.run(['open', '-n', uri], check=True, capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
         raise OSError('Roblox is not installed or would not start') from None     # the error text holds the ticket
     pid = _new_pid(before, t0, mark)    # ponytail: ignores halt, stopping mid-wait would leave an untracked client
     if not pid:
         raise OSError('%s: no Roblox window came up' % account.get('name'))
-    at = _players().get(pid, t0)        # client start: claim_log, and lost()/kill() spot a reused pid
+    at = _players().get(pid, t0)        # lost() and kill() check this to spot a reused pid
     RUN[uid] = {'pid': pid, 'log': claim_log(at), 'pos': 0, 'at': at, 'in': False}
     save_run()
     return pid
@@ -366,7 +426,7 @@ _users = {}                         # log path -> [bytes read, user id]
 
 
 def log_user(path):
-    """The account a client log last joined a game as, or None. Reads only what was added since the last call."""
+    """The account a client log last joined as, or None. Reads only new lines."""
     if not path:
         return None
     seen = _users.setdefault(path, [0, None])
@@ -403,7 +463,7 @@ def lost(run, join_s=None):
         with open(run['log'], 'rb') as f:
             f.seek(run['pos'])
             data = f.read()
-            data = data[:data.rfind(b'\n') + 1]        # half-written line: next time
+            data = data[:data.rfind(b'\n') + 1]        # a half-written last line waits for the next read
             run['pos'] += len(data)
     except OSError:
         return stuck
@@ -491,7 +551,7 @@ def kill(uid):
         save_run()
         try:
             p = psutil.Process(run['pid'])
-            if abs(p.create_time() - run['at']) <= 1:     # same client, not a new one (the main's) on a reused pid
+            if abs(p.create_time() - run['at']) <= 1:     # same client, not a new one on a reused pid
                 p.kill()
         except psutil.Error:
             pass
@@ -534,7 +594,7 @@ def keep(accounts, link, halt, say=print, limit=4, stagger=None, spares=False, m
         want, servers = pick(), {}
         for uid in list(RUN):
             run, a = RUN.get(uid), by.get(uid, {})
-            if run is None:                 # closed meanwhile (an alt fishing rejoin): started again next pass
+            if run is None:                 # closed meanwhile: started again on the next pass
                 continue
             name = a.get('name', uid)
             why = (run.pop('gone', None) or lost(run, cfg.get('multi_join_s', JOIN_S))) if uid in want else 'not wanted'

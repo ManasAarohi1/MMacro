@@ -30,7 +30,7 @@ MARI = ["Void Coin", "Lucky Penny", "Mixed Potion", "Lucky Potion", "Lucky Potio
         "Gear A", "Gear B"]
 RUNES = [n for n in KNOWN_ITEMS if n.startswith('Rune of')]
 JESTER = [n for n in KNOWN_ITEMS if n not in MARI] + ["Lucky Potion", "Speed Potion"]
-PRESETS = {     # merchant: {preset: items}; a preset replaces the list
+PRESETS = {     # merchant -> {preset: items}. A preset replaces the list
     'Mari': {'Rare': ["Void Coin", "Lucky Penny"],
              'Luck': ["Void Coin", "Lucky Penny", "Lucky Potion L", "Lucky Potion XL", "Fortune Spoid I",
                       "Fortune Spoid II", "Fortune Spoid III", "Mixed Potion"],
@@ -94,7 +94,7 @@ def identify(text, names):
         if not n and base in raw.lower():           # numeral lost: I, II, III look alike
             return None
         same = [x for x in ('%s %s' % (m.group(1), 'I' * k) for k in (n or 0, (n or 0) - 1) if k) if x in names]
-        if same:                                    # title's | read as one more I
+        if same:                                    # Title's | reads as one more I
             name = same[0]
     return name
 
@@ -117,6 +117,16 @@ def _identify(text, names):
         if r > score:
             best, score = name, r
     return best if score >= 0.8 else None
+
+
+def ocr_ok():
+    """False if the screen reader won't load (its files mixed up by an update that didn't finish)."""
+    try:
+        import rapidocr_onnxruntime  # noqa: F401
+        return True
+    except ImportError as e:
+        print('ERROR ocr_broken type=ImportError msg="%s"' % e)
+        return False
 
 
 def reader():
@@ -343,6 +353,8 @@ def open_shop(halt, say=print):
             if points.dialogue_up():
                 break                                   # choices up: a click could pick one
             points.click('dialogueSkipDialogue', 0.3)
+        else:                                           # a thank-you (a delivery handed in) ends on a lone choice
+            points.click('dialogueChoice[1 of 1]', 0.3)
         if not nap(0.8 * go, halt):
             return False
         at = points.choice('green') if points.dialogue_up() else None
@@ -469,16 +481,14 @@ def answer(before, halt):
 
 
 def purchase(amount, halt):
-    """Set the amount (None = Set to Max), Purchase, read the answer."""
+    """Set the amount (None = Set to Max), Purchase, read the answer. 'off': Purchase never lit up."""
     if not wait(lambda: lit('merchantShopPurchaseButton'), 8.0, halt):       # still loading, or buying the last one
-        return None
+        return None if halt() else 'off'
     if amount is None:
         points.click('merchantShopSetToMaxButton', 0.15)
     else:
         points.click('merchantShopPurchaseAmountBox', 0.15)
-        for key in (game.Key.backspace, game.Key.delete):      # clears on focus; few digits at most
-            for _ in range(4):
-                game.tap(key, hold=0.01, gap=0.01)
+        game.wipe(4)                                            # clears on focus; few digits at most
         game.type_term(str(amount), clear=False)
     before = answer_band()
     if halt() or not points.click('merchantShopPurchaseButton', 0.3):

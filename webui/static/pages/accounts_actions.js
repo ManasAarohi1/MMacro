@@ -1,4 +1,4 @@
-// Accounts page part: multi_actions. Rows of clicks, keys, text and waits run on alt windows on a timer.
+// Action rows: clicks, keys, text and waits run on alt windows on a timer.
 import { h, card, row, toggle, select, button, buttons, api, toast, modal, S } from '../app.js';
 import { ask, cap } from './macro.js';
 

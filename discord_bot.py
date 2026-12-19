@@ -1,5 +1,4 @@
-"""Discord bot: run and watch MMacro from Discord. Only its owners' commands are taken.
-Setup is on the Discord page: bot token, Discord user ids with commas (blank = the bot's owner), Remote bot on."""
+"""Discord bot: run and watch MMacro from Discord, for its owners only. Setup is on the Discord page."""
 import asyncio
 import base64
 import importlib.util
@@ -14,6 +13,7 @@ import time
 from PIL import Image
 
 import bgmode
+import plat
 from webui import server, settings
 from webui.live_biomes import biome_counts, run_stats
 from webui.live_macro import live as macro_live
@@ -24,15 +24,22 @@ FEATURES = (('fish_on', 'Fishing'), ('auto_items', 'Items'), ('merchant_on', 'Me
             ('craft_hp', 'Heavenly'), ('quest_on', 'Quests'), ('memory_on', 'Memory Match'), ('equip_on', 'Aura equip'),
             ('clip_on', 'Clips'), ('auto_reconnect', 'Reconnect'), ('anti_afk', 'Anti-AFK'), ('multi_on', 'Alts'))
 PC = {'shutdown': ['shutdown', '/s', '/t', '60'], 'restart': ['shutdown', '/r', '/t', '60'], 'cancel': ['shutdown', '/a']}
+if plat.LINUX:
+    PC = {'shutdown': ['shutdown', '-h', '+1'], 'restart': ['shutdown', '-r', '+1'], 'cancel': ['shutdown', '-c']}
+elif plat.MAC:       # no timed shutdown without admin rights there, so a waiting shell does it; cancel stops that shell
+    PC = {k: ['sh', '-c', '(sleep 60 && osascript -e \'tell application "System Events" to %s\') &  # mmacro-pc' % v]
+          for k, v in (('shutdown', 'shut down'), ('restart', 'restart'))}
+    PC['cancel'] = ['pkill', '-f', 'mmacro-pc']
 SHOT_WAIT_S = 10
 RETRY_S = 60
 LIVE_S = 5                      # live view: a new picture this often
 LIVE_SLOW_S = 60                # Discord or Roblox not answering: wait up to this long between tries
+TOKEN_S = 14 * 60               # a server the bot is not in: Discord lets it edit its answer for 15 minutes
 TICK_S = 30                     # pause end and stuck checks
 LOOK_S = 60                     # stuck check: a picture this often while running
 SAME = 1.0                      # pictures closer than this (0-255 grey levels) look the same
 QUEUE_MAX = 8 << 20             # the main window's bot is off or can't send: stop adding
-HELP = (                        # /help: every command
+HELP = (
     ('Run', '`/start` `/stop` `/restart`\n`/status` is it running, biome, run time\n'
             '`/pause 30` stop, start again in 30 min\n`/resume` start again now'),
     ('Watch', '`/screenshot` a picture of Roblox\n`/live` a picture that updates while it runs. `seconds` sets how often\n'
@@ -164,6 +171,13 @@ def running_now(app):
     return bool(app.running) or app.bg_outer() and bgmode.summary(_m(app).game.load_settings())['running']
 
 
+def in_limbo(app):
+    """Waiting for Eden in Limbo, where the macro only jumps now and then: a still screen is normal there."""
+    if app.running:
+        return bool(app.crack_on and app.in_dimension)
+    return bool(app.eden_on.get())          # Background window: the run's own state isn't here
+
+
 def clock(t):
     return time.strftime('%H:%M', time.localtime(t))
 
@@ -187,7 +201,7 @@ def _hook(app):
 
 
 def _wanted(a, cfg):
-    """Every biome start would be too many messages: only pinged ones. The summary if it is set to come here."""
+    """Biome starts only when pinged, to keep messages down. The summary only if it is set to come here."""
     if a['area'] == 'Summary':
         return cfg.get('summary_bot', True) is not False
     return a['ping'] or not a['title'].startswith('Biome Started')
@@ -274,7 +288,7 @@ async def _serve(app, token, owners, halt):
                         if not running:
                             await self.act(start_run, 'Pause over: starting')
                     now = time.monotonic()
-                    if not (running and get('bot_stuck')):
+                    if not (running and get('bot_stuck')) or await tk(lambda: in_limbo(app)):
                         old, still, told = None, now, False
                     elif now >= look:
                         look = now + LOOK_S
@@ -300,35 +314,34 @@ async def _serve(app, token, owners, halt):
             except ValueError as err:
                 await self.say(embed('%s failed' % title, str(err), BAD))
 
-        def start_live(self, msg, minutes, every=LIVE_S):
+        def start_live(self, msg, minutes, every=LIVE_S, cap=None):
             self.stop_live()
             until = time.monotonic() + minutes * 60 if minutes else float('inf')      # no minutes: follows the macro
-            self.live = asyncio.create_task(self.watch_live(msg, until, every))
+            self.live = asyncio.create_task(self.watch_live(msg, until, every, time.monotonic() + cap if cap else until))
 
         def stop_live(self):
             if self.live is not None:
                 self.live.cancel()
                 self.live = None
 
-        async def watch_live(self, msg, until, every=LIVE_S):
+        async def watch_live(self, msg, until, every=LIVE_S, cap=float('inf')):
             """Pinned while it runs (where the bot may pin), unpinned however it ends."""
             try:
                 await msg.pin()
             except discord.HTTPException:
                 pass
             try:
-                await self.live_loop(msg, until, every)
+                await self.live_loop(msg, until, every, cap)
             finally:
                 try:
                     await msg.unpin()
                 except discord.HTTPException:
                     pass
 
-        async def live_loop(self, msg, until, every):
-            """Edits one message with a new picture every few seconds. Discord's rate limits make an edit wait;
-            any other failure (Roblox closed, Discord down) waits longer each time, up to a minute."""
-            wait, idle, follow = every, False, until == float('inf')
-            while time.monotonic() < until:
+        async def live_loop(self, msg, until, every, cap=float('inf')):
+            """Edits one message with a new picture every few seconds. Rate limits make it wait; other failures wait longer each time, up to a minute."""
+            wait, idle, follow, end = every, False, until == float('inf'), min(until, cap)
+            while time.monotonic() < end:
                 t0 = time.monotonic()
                 try:
                     if follow and not await tk(lambda: running_now(app)):
@@ -340,7 +353,7 @@ async def _serve(app, token, owners, halt):
                         continue
                     idle = False
                     jpg = await asyncio.to_thread(small, await grab())
-                    left = 'while the macro runs' if follow else 'until %s' % clock(time.time() + until - t0)
+                    left = 'while the macro runs' if end == float('inf') else 'until %s' % clock(time.time() + end - t0)
                     e = embed('Live view', 'A new picture every %d s, %s' % (every, left))
                     e.set_image(url='attachment://live.jpg')
                     e.timestamp = discord.utils.utcnow()
@@ -350,10 +363,11 @@ async def _serve(app, token, owners, halt):
                     return
                 except (discord.HTTPException, ValueError, OSError):
                     wait = min(max(wait, LIVE_S) * 2, LIVE_SLOW_S)
-                await asyncio.sleep(max(0.0, wait - (time.monotonic() - t0)))
+                await asyncio.sleep(max(0.0, min(wait - (time.monotonic() - t0), end - time.monotonic())))
             self.live = None
             try:
-                await msg.edit(embed=embed('Live view ended', '/live to watch again'), attachments=[], view=None)
+                why = 'Discord lets an app keep a message here for 15 minutes. ' if cap < until else ''
+                await msg.edit(embed=embed('Live view ended', why + '/live to watch again'), attachments=[], view=None)
             except discord.HTTPException:
                 pass
 
@@ -411,7 +425,7 @@ async def _serve(app, token, owners, halt):
         return False
 
     def quiet(i):
-        """Only you see the answer, everywhere but your DM with the bot (servers, group chats, other people's DMs)."""
+        """Only you see the reply, except in your DM with the bot."""
         return not i.context.dm_channel
 
     async def reply(i, **kw):
@@ -422,7 +436,7 @@ async def _serve(app, token, owners, halt):
             await i.response.send_message(**kw)
 
     async def tk(fn):
-        """fn() on the app's own thread, as the web page does it."""
+        """Run fn() on the app's own thread."""
         return await asyncio.to_thread(server.on_tk, app, fn, 10)
 
     async def do(action, **args):
@@ -507,7 +521,7 @@ async def _serve(app, token, owners, halt):
                 raise ValueError('The macro is not running')
             if not g.deeplink(g.tidy_link(app.server.get())):
                 raise ValueError('Add your private server link first: /setting private_server')
-            app.need_rejoin = 'rejoin asked from Discord'
+            app.need_rejoin = g.ASKED
         await tk(go)
         return embed('Rejoining', colour=GOOD)
 
@@ -800,7 +814,7 @@ async def _serve(app, token, owners, halt):
         @app_commands.choices(action=[app_commands.Choice(name=n, value=n) for n in PC])
         async def pc(i, action: str):
             async def go():
-                await asyncio.to_thread(subprocess.run, PC[action], creationflags=0x08000000, check=False)
+                await asyncio.to_thread(subprocess.run, PC[action], creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), check=False)
                 return embed({'shutdown': 'Shutting down in 60 s', 'restart': 'Restarting in 60 s',
                               'cancel': 'Cancelled'}[action], '' if action == 'cancel' else '/pc cancel stops it', BAD)
             if action == 'cancel':
@@ -811,13 +825,20 @@ async def _serve(app, token, owners, halt):
         @app_commands.describe(minutes='Stop after this many minutes (empty: while the macro runs)',
                                seconds='A new picture this often (1-60, default 5)')
         async def live(i, minutes: app_commands.Range[int, 1, 720] = None, seconds: app_commands.Range[int, 1, 60] = LIVE_S):
-            e = embed('Live view', 'Starting')
+            e, cap = embed('Live view', 'Starting'), None
             try:
                 msg = await i.channel.send(embed=e, view=LiveStop())
-            except (discord.HTTPException, AttributeError):        # the bot can't post here: your DMs
-                msg = await (await bot.fetch_user(i.user.id)).send(embed=e, view=LiveStop())
-            bot.start_live(msg, minutes, seconds)
+            except (discord.HTTPException, AttributeError):
+                if i.guild_id and not i.is_guild_integration():
+                    # your own server: everyone sees it if Discord allows outside apps there, else only you
+                    await i.response.send_message(embed=e, view=LiveStop())
+                    msg, cap = await i.original_response(), TOKEN_S
+                else:                                               # the bot can't post here: your DMs
+                    msg = await (await bot.fetch_user(i.user.id)).send(embed=e, view=LiveStop())
+            bot.start_live(msg, minutes, seconds, cap)
             how = 'For %d minutes' % minutes if minutes else 'While the macro runs, paused while it is off'
+            if cap:
+                how = 'Up to 15 minutes here (Discord\'s limit for a bot that isn\'t in this server)'
             await reply(i, embed=embed('Live view on', how + '. Press Stop live view under it to end it.', GOOD), ephemeral=True)
 
         @tree.command(description='Stop now and start again by itself after some minutes')

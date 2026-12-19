@@ -1,4 +1,4 @@
-// Activity and credits: who made MMacro and who tested it.
+// Credits: who made MMacro and who tested it.
 import { h, card, api, animate, toast } from '../app.js';
 
 const rise = (node, i) => {

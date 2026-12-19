@@ -12,6 +12,7 @@ from ctypes import wintypes
 import psutil
 
 import game
+import plat
 import multi_accounts
 import multi_fish
 import multi_scope
@@ -27,12 +28,13 @@ DEFAULTS = {'multi_cpu_on': False, 'multi_cpu_game_pct': 50, 'multi_cpu_menu_pct
             'multi_cpu_hold_merchant': True, 'multi_cpu_edge': False}
 STATE = {'status': ''}
 
-k32 = ctypes.WinDLL('kernel32', use_last_error=True)
-nt = ctypes.WinDLL('ntdll')
-k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-k32.OpenProcess.restype = wintypes.HANDLE
-k32.CloseHandle.argtypes = [wintypes.HANDLE]
-nt.NtSuspendProcess.argtypes = nt.NtResumeProcess.argtypes = [wintypes.HANDLE]
+if plat.WIN:
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    nt = ctypes.WinDLL('ntdll')
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    nt.NtSuspendProcess.argtypes = nt.NtResumeProcess.argtypes = [wintypes.HANDLE]
 
 _lock = threading.Lock()
 _frozen = set()
@@ -50,12 +52,20 @@ def _nt(fn, pid):
         k32.CloseHandle(h)
 
 
+def _ps(what, pid):
+    try:
+        getattr(psutil.Process(pid), what)()
+        return True
+    except psutil.Error:
+        return False
+
+
 def suspend(pid):
-    return _nt(nt.NtSuspendProcess, pid)
+    return _nt(nt.NtSuspendProcess, pid) if plat.WIN else _ps('suspend', pid)
 
 
 def resume(pid):
-    return _nt(nt.NtResumeProcess, pid)
+    return _nt(nt.NtResumeProcess, pid) if plat.WIN else _ps('resume', pid)
 
 
 def resume_all():

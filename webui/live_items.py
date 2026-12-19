@@ -5,7 +5,7 @@ from webui.settings import mod
 
 
 def quest_next(app):
-    """Seconds to the next Quest Board visit; None when it only goes on the Quests dot, False when not running."""
+    """Seconds to the next Quest Board visit. None when it only shows on the Quests dot, False when not running."""
     if not (app.running and app.quest_on.get()):
         return False
     due = getattr(app, 'quest_due', None)

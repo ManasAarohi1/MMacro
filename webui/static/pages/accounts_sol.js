@@ -3,6 +3,7 @@ import { h, card, toggle, chips } from '../app.js';
 import { below } from './macro.js';
 
 let el = {};
+const NONE = 'Your alts show here once you add them in Alts above';
 
 export default {
   build() {
@@ -12,15 +13,15 @@ export default {
     return [card({ cls: 'pad' }, h('h2', { class: 'h', style: 'margin-top:0', text: 'Alt items and chat' }),
       toggle('multi_sol_items', 'Auto SC + BR on alts',
         'Uses a Strange Controller and a Biome Randomizer in each alt window while your main account rests. Waits out the biomes you hold. Takes effect on the next start',
-        below('multi_sol_items', h('p', { class: 'hp', text: 'Not on these alts' }),
-          chips('multi_sol_skip', { label: 'Not on these alts' }), el.items)),
+        below('multi_sol_items', h('p', { class: 'hp', text: 'Skip these alts (tap an alt to skip it, the rest use them)' }),
+          chips('multi_sol_skip', { label: 'Skip these alts', empty: NONE }), el.items)),
       toggle('multi_sol_chat', 'Merchants from alt chat',
         'Reads one alt window\'s chat every few seconds for a merchant arriving. Chat open, window not covered. Takes effect on the next start',
         below('multi_sol_chat', el.chat)),
       toggle('multi_fish', 'Alts fish too',
         'While your main account fishes, each alt in a server fishes and sells as well. After Start every account walks to the spot in turn, then all start fishing together; every window gets a quick look in turn and the one with a bite is reeled. Tile the windows so none covers another, each at least 600 tall. Takes effect on the next start',
-        below('multi_fish', h('p', { class: 'hp', text: 'Alts with VIP (the rest walk at the slower no-VIP speed)' }),
-          chips('multi_fish_vip', { label: 'Alts with VIP' }), el.fish)))];
+        below('multi_fish', h('p', { class: 'hp', text: 'Tap each alt with VIP or VIP+ (the rest walk at the slower no-VIP speed)' }),
+          chips('multi_fish_vip', { label: 'Alts with VIP', empty: NONE }), el.fish)))];
   },
   tick(s) {
     const L = s.live;

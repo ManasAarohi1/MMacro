@@ -8,19 +8,25 @@ import shutil
 import stat
 import time
 from ctypes import wintypes
+from types import SimpleNamespace
 
 import psutil
 
 import game
+import plat
 
-u32 = game.u32
-k32 = ctypes.WinDLL('kernel32', use_last_error=True)
-psapi = ctypes.WinDLL('psapi', use_last_error=True)
-k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-k32.OpenProcess.restype = wintypes.HANDLE
-k32.CloseHandle.argtypes = [wintypes.HANDLE]
-psapi.EmptyWorkingSet.argtypes = [wintypes.HANDLE]
-psapi.EmptyWorkingSet.restype = wintypes.BOOL
+NA = 'not available on this system'
+u32 = getattr(game, 'u32', None)
+if plat.WIN:
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    psapi = ctypes.WinDLL('psapi', use_last_error=True)
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    psapi.EmptyWorkingSet.argtypes = [wintypes.HANDLE]
+    psapi.EmptyWorkingSet.restype = wintypes.BOOL
+    k32.SetProcessWorkingSetSizeEx.argtypes = [wintypes.HANDLE, ctypes.c_size_t, ctypes.c_size_t, wintypes.DWORD]
+    k32.SetProcessWorkingSetSizeEx.restype = wintypes.BOOL
 
 ACTIONS = {'jump': (0x20,), 'ws': (0x57, 0x53), 'zoom': (0x49, 0x4F)}
 HOLD_S = 0.4
@@ -51,7 +57,21 @@ def alts(pids, main=None):
     return [p for p in _ids(pids) if p != main]
 
 
+def iconic(hwnd):
+    return bool(game.u32.IsIconic(hwnd)) if plat.WIN else game._minimised(SimpleNamespace(hwnd=hwnd))
+
+
+def put_back(hwnd, was_min, old):
+    """After a turn in an alt's window: minimise it again if it was, and give focus back."""
+    if was_min and plat.WIN:
+        game.u32.ShowWindow(hwnd, 6)
+    if old and old != hwnd and (not plat.WIN or game.u32.IsWindow(old)):
+        game.force_foreground(old)
+
+
 def _key(vk, up):
+    if not plat.WIN:
+        return game._key(vk, up)
     inp = game.IN(type=1, ki=game.KI(wVk=0, wScan=u32.MapVirtualKeyW(vk, 0),
                                       dwFlags=game.SCANCODE | (game.KEYUP if up else 0), time=0, dwExtraInfo=0))
     u32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
@@ -63,7 +83,7 @@ def poke(hwnd, action='jump', busy=lambda: False, hold_s=HOLD_S):
     with game.INPUT_LOCK:
         if busy() or game._down:
             return False
-        old, was_min = game.foreground_hwnd(), u32.IsIconic(hwnd)
+        old, was_min = game.foreground_hwnd(), iconic(hwnd)
         try:
             if not game.force_foreground(hwnd):
                 return False
@@ -79,10 +99,7 @@ def poke(hwnd, action='jump', busy=lambda: False, hold_s=HOLD_S):
             time.sleep(SETTLE_S)
             return True
         finally:
-            if was_min:
-                u32.ShowWindow(hwnd, 6)
-            if old and old != hwnd and u32.IsWindow(old):
-                game.force_foreground(old)
+            put_back(hwnd, was_min, old)
 
 
 AFK = {'on': False, 'every': 0, 'since': 0.0, 'n': 0, 'last': {}, 'action': 'jump', 'pids': ()}   # last: pid -> when kept active
@@ -118,7 +135,8 @@ def _quiet(stop):
     while time.monotonic() < end and not stop():
         try:
             buf = ctypes.create_unicode_buffer(32)
-            u32.GetClassNameW(game.foreground_hwnd(), buf, 32)
+            if plat.WIN:
+                u32.GetClassNameW(game.foreground_hwnd(), buf, 32)
             if buf.value == 'WINDOWSCLIENT' or game.user_idle_s() >= QUIET_S:
                 return
         except Exception:
@@ -211,7 +229,7 @@ def anti_afk(pids, halt, say=print, every_s=600, action='jump', busy=None, main=
 def trim(pids, threshold_mb=None):
     """Empty each process's working set. [(pid, mb_before, mb_after)] for the ones trimmed."""
     done = []
-    for pid in _ids(pids):
+    for pid in _ids(pids) if plat.WIN else ():      # no RAM trim outside Windows
         try:
             p = psutil.Process(pid)
             before = p.memory_info().rss / 2 ** 20
@@ -241,12 +259,10 @@ def trim_loop(pids_fn, halt, every_s=15, threshold_mb=1024, say=None):
         halt.wait(max(5, cfg.get('multi_trim_s', every_s)))
 
 
-k32.SetProcessWorkingSetSizeEx.argtypes = [wintypes.HANDLE, ctypes.c_size_t, ctypes.c_size_t, wintypes.DWORD]
-k32.SetProcessWorkingSetSizeEx.restype = wintypes.BOOL
-
-
 def ram_cap(pid, mb):
     """Hard RAM cap for one process until it closes. Past it, Windows pages out instead of growing."""
+    if not plat.WIN:
+        return False
     h = k32.OpenProcess(0x0100 | 0x0400, False, pid)        # SET_QUOTA | QUERY_INFORMATION
     if not h:
         return False
@@ -257,7 +273,7 @@ def ram_cap(pid, mb):
         k32.CloseHandle(h)
 
 
-BELOW_NORMAL = 0x4000
+BELOW_NORMAL = 0x4000 if plat.WIN else 10        # a priority class on Windows, a nice value elsewhere
 
 
 def low_cpu(runs):
@@ -289,6 +305,8 @@ def grid(n, size, screen_w, gap=4):
 
 def tile(pids, size=(800, 600), main=None):
     """Alt windows to size (client area), in a grid from the top left. Never activates them."""
+    if not plat.WIN:
+        return []
     hwnds = [h for p in alts(pids, main) for h in windows_of(p)[:1]]
     for hwnd, (x, y) in zip(hwnds, grid(len(hwnds), size, u32.GetSystemMetrics(0))):
         if u32.IsIconic(hwnd):
@@ -302,7 +320,8 @@ def tile(pids, size=(800, 600), main=None):
     return hwnds
 
 
-SETTINGS = os.path.join(os.getenv('LOCALAPPDATA') or '', 'Roblox', 'GlobalBasicSettings_13.xml')
+SETTINGS = os.path.join(os.getenv('LOCALAPPDATA') or '', 'Roblox', 'GlobalBasicSettings_13.xml') if plat.WIN else \
+    os.path.join(plat.roblox_dir(), 'GlobalBasicSettings_13.xml')
 LOW = {'FramerateCap': 30, 'GraphicsQualityLevel': 1, 'SavedQualityLevel': 1}
 
 
@@ -325,8 +344,8 @@ def lock(on, path=SETTINGS):
 
 
 def low_graphics(on, path=SETTINGS, values=LOW):
-    """Low FPS cap + graphics in Roblox's settings file (backup kept); off puts the backup back.
-    Applies to Roblox started after this; one file for every account on this Windows user. Keeps a lock on."""
+    """Low FPS cap and graphics in Roblox's settings file (backup kept); off puts the backup back.
+    Roblox started after this uses it, for every account on this Windows user. Keeps it locked."""
     bak = path + '.mmacro.bak'
     was = locked(path)
     if os.path.exists(path):
@@ -372,6 +391,8 @@ def merchant_fix_on(path=HOSTS):
 
 def _as_admin(body, path):
     """Windows asks the player for admin; the file is written in place so it keeps its permissions."""
+    if not plat.WIN:
+        raise PermissionError('the merchant fix is ' + NA)
     new = os.path.join(game.APP_DIR, 'hosts.new')
     os.makedirs(game.APP_DIR, exist_ok=True)
     with open(new, 'wb') as f:
@@ -384,6 +405,8 @@ def _as_admin(body, path):
 
 def merchant_fix(on, path=HOSTS, admin=_as_admin):
     """Turns the merchant fix on or off (hosts file). True if it changed something."""
+    if not plat.WIN and path == HOSTS:
+        raise PermissionError('the merchant fix is ' + NA)
     if merchant_fix_on(path) == bool(on):
         return False
     with open(path, 'rb') as f:

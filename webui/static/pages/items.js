@@ -1,5 +1,5 @@
 // Items and potions: SC + BR and the Biome Selector, potions popped per biome, crafting, Memory Match, Quest Board.
-import { h, card, row, sub, toggle, switchEl, number, text, select, chips, when, dot, enter, enterList, roll, clock, toast, api, S, META } from '../app.js';
+import { h, card, row, sub, toggle, switchEl, number, text, select, chips, when, dot, enter, enterList, roll, clock, toast, api, modal, S, META } from '../app.js';
 import { oneOf } from './fishing.js';
 
 const el = {};
@@ -155,8 +155,11 @@ function chaliceCard() {
   el.chLeft = h('span', { class: 'n' });
   const now = row('Chalice boost', 'Biomes offered this hour, the total bonus and time left', sub(el.chList, el.chSum), el.chLeft);
   return card({ title: 'Grail' },
-    toggle('chalice_on', 'Auto Chalice', "Offers the biome's item at the Grail when a picked biome starts. Every new "
-      + 'biome joins the boost and the hour starts again'),
+    row('Auto Chalice', "Offers the biome's item at the Grail when a picked biome starts. Every new "
+      + 'biome joins the boost and the hour starts again',
+      switchEl('chalice_on', 'Auto Chalice', () => modal({ title: 'Auto Chalice', text: 'Auto Chalice is unlikely to be useful for most players. '
+        + 'It lowers your fish points a lot, and is mostly worth it if you play for the leaderboard.',
+        buttons: [['Cancel', false], ['Turn on', true]], safe: false }))),
     when('chalice_on', row('Biomes', null, sub(el.chPick)), now));
 }
 

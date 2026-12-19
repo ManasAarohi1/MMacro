@@ -15,10 +15,10 @@ import game
 import selector
 
 OPEN_S = 4.0
-START_WAIT_S = 2.0       # Start is dead for 1 s; 1 s spare
+START_WAIT_S = 2.0       # Start ignores clicks for about 1 s; 1 s spare
 START_S = 10.0
-STILL_S = 1.0            # backs still = curtain gone
-FLIP_S = 3.0             # else the click was lost
+STILL_S = 1.0            # card backs still this long = curtain gone
+FLIP_S = 3.0             # no flip by then: the click was lost
 SETTLE_S = 2.5
 SHOWN_S = 0.6
 FADE_S = 0.65            # the white flash fades with it
@@ -39,10 +39,10 @@ last_skipped = 0         # cards seen that are on the skip list, last game
 MISSES = os.path.join(game.APP_DIR, 'memory mismatches')     # wrong pairs' cards, newest 30
 SIZE = 64
 INK = 40
-BACK = 0.03              # changed share: still its back
-SAME = 0.015             # ... same item and amount
-HELD = 0.01              # ... card held still
-PICTURE = 0.1            # ... same picture at another size (~0.05)
+BACK = 0.03              # changed share: card still face down
+SAME = 0.015             # changed share: same item and amount
+HELD = 0.01              # changed share: card held still
+PICTURE = 0.1            # changed share: same picture at another size (~0.05)
 TINT = 10                # middle colour: same item within 6, others 16+
 GREEN = 50               # green over red and blue = matched
 LABEL = 0.79             # the amount sits below this
@@ -372,8 +372,8 @@ class Board:
         return None
 
     def read(self, i, face, opened=None):
-        """Look of a face up card once its white flash has faded: 0.1 s apart until two reads agree, longer while
-        the picture loads. Or None."""
+        """The look of a face-up card once its white flash has faded: reads 0.1 s apart until two agree, longer
+        while the picture loads. None if not."""
         while opened is not None and time.monotonic() < opened + FADE_S:
             if not self.wait(0.05):
                 return None

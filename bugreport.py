@@ -1,6 +1,6 @@
-"""Report a bug: one zip with the player's words, the end of logs.txt and settings without links or passwords,
-sent to the developer's report relay or kept for Discord."""
+"""Report a bug: a zip of the player's words, log ends and settings (no links or passwords), sent to the relay or saved."""
 import base64
+import io
 import json
 import os
 import re
@@ -9,11 +9,13 @@ import urllib.error
 import urllib.request
 import zipfile
 
+import plat
 import game
 
 URL = 'https://mmacro-reports.manasaarohi.workers.dev'  # the relay's address; empty = save only, the player posts the zip
 FOLDER = os.path.join(game.APP_DIR, 'bug reports')
 LOG_TAIL = 2 << 20                  # last 2 MB of each log
+SMALL = 4 << 10                     # some networks cut the link after ~16 KB, so the retry stays well under
 HIDDEN = '(hidden)'
 SECRET_KEY = re.compile(r'pw|pass|pin|webhook|hook|server|link|url|cookie|token|secret|ping|user|account|^bg_second$', re.I)
 SECRET_TEXT = re.compile(r'https?://\S+|discord(?:app)?\.gg/\S+|roblox\.com/\S+|_\|WARNING[^\s"\']*|[\w+/=-]{40,}', re.I)
@@ -25,7 +27,7 @@ def clean_text(s):
     if len(home) > 3:
         s = re.sub(re.escape(home), '~', s, flags=re.I)
     s = SECRET_TEXT.sub(HIDDEN, s)
-    user = os.environ.get('USERNAME', '')
+    user = os.environ.get('USERNAME' if plat.WIN else 'USER', '')
     if len(user) >= 3:
         s = re.sub(r'(?<!\w)%s(?!\w)' % re.escape(user), '(user)', s, flags=re.I)
     return s
@@ -69,13 +71,23 @@ def make(wrong, facts=''):
     return path
 
 
-def send(path, version):
-    """Sends a saved report; returns its number. Raises OSError with a reason the player can read."""
-    with open(path, 'rb') as f:
-        data = f.read()
-    with zipfile.ZipFile(path) as z:
-        text = z.read('report.txt').decode('utf-8', 'replace')
-    body = json.dumps({'text': text, 'version': version, 'zip': base64.b64encode(data).decode()}).encode()
+def shrink(data):
+    """The zip cut to SMALL bytes: report, settings and as many of the newest log lines as fit."""
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        files = {n: z.read(n) for n in z.namelist()}
+    keep = len(data) * 20
+    while True:
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+            for n, b in files.items():
+                z.writestr(n, b if n in ('report.txt', 'settings.json') or len(b) <= keep else b[-keep:].split(b'\n', 1)[-1])
+        if out.tell() <= SMALL or keep < 512:
+            return out.getvalue()
+        keep //= 2
+
+
+def post(text, data, version):
+    body = json.dumps({'text': text, 'version': version, 'zip': base64.b64encode(data).decode()}, ensure_ascii=False).encode()
     req = urllib.request.Request(URL, data=body, headers={'Content-Type': 'application/json', 'User-Agent': 'MMacro'})
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
@@ -86,5 +98,22 @@ def send(path, version):
         except (ValueError, KeyError, TypeError):
             why = 'the report server said %d' % e.code
         raise OSError(why)
-    except (urllib.error.URLError, ValueError, KeyError, TypeError) as e:
-        raise OSError('could not reach the report server (%s)' % getattr(e, 'reason', e))
+    except OSError as e:
+        raise ConnectionError('could not reach the report server (%s)' % getattr(e, 'reason', e))
+    except (ValueError, KeyError, TypeError) as e:      # it got the report but answered oddly: no second copy
+        raise OSError('could not reach the report server (%s)' % e)
+
+
+def send(path, version):
+    """Sends a saved report; returns its number. Raises OSError with a reason the player can read.
+    If the link drops, sends once more with a small zip (the full one stays saved)."""
+    with open(path, 'rb') as f:
+        data = f.read()
+    with zipfile.ZipFile(path) as z:
+        text = z.read('report.txt').decode('utf-8', 'replace')
+    try:
+        return post(text, data, version)
+    except ConnectionError:
+        if len(data) <= SMALL:
+            raise
+        return post(text[:1000], shrink(data), version)

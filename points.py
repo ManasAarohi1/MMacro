@@ -16,6 +16,7 @@ from PIL import Image
 import buttons_data
 import game
 import labels
+import plat
 
 _SIZES = None
 
@@ -46,6 +47,13 @@ FRAMES = {      # fixed-shape windows: (left, top, width) on a w x h client
 
 def sizes():
     return list(_sizes())
+
+
+def stored(w, h):
+    """The stored size at or within 2 px of w x h (a display scale can round the window a px off), else None."""
+    if (w, h) in _sizes():
+        return w, h
+    return next((s for s in _sizes() if abs(s[0] - w) <= 2 and abs(s[1] - h) <= 2), None)
 
 
 def _nearest(cw, ch, name=None):
@@ -90,6 +98,7 @@ def rule_box(name):
         return None
     s = game.window_scale(w)
     own = (round(cw / s), round(ch / s))        # Roblox layout size, before DPI stretch
+    own = stored(*own) or own
     exact = name in _sizes().get(own, ())       # a size stored before this box was added scales from another
     size = own if exact else _nearest(*own, name)
     l, t, bw, bh = _sizes()[size][name]
@@ -109,7 +118,7 @@ def rule_box(name):
         size = own
     sx, sy = cw / size[0], ch / size[1]
     if name.startswith('collection') and not exact:
-        # Collection sits below the fixed-height top bar
+        # The window sits below the fixed-height top bar
         bar = TOPBAR * s
         y = lambda v: round(y0 + bar + (v - TOPBAR) * (ch - bar) / (size[1] - TOPBAR))
         return round(x0 + l * sx), y(t), round(x0 + (l + bw) * sx), y(t + bh)
@@ -122,7 +131,7 @@ REACH_EXACT = 0.01  # same at a size with exact stored boxes
 SCALES = np.arange(0.8, 1.26, 0.03)     # size against the rule box, then 0.25% steps around the best
 BUSY = 0.3          # a spot needs this share of the picture's edge detail (plain areas match anything)
 RETRY_S = 30.0      # a window that was not up is looked for again after this
-AGREE = 2           # px two looks may differ by (a window still sliding in moves more)
+AGREE = 2           # Pixels two looks may differ by (a window still sliding in moves more)
 SAME_PX = 3         # sight this close to the rule spot just confirms it (scaled text wobbles a few px)
 SEEN_BY = (     # window: the part sight finds; its other buttons keep their place in it
     ('mainInterface', 'mainInterfaceInventory'), ('inventory', 'inventoryItemsTab'),
@@ -144,6 +153,8 @@ def seen_by(name):
 def _real(w):
     """A real window (stand-ins from tests aren't saved)."""
     try:
+        if not plat.WIN:
+            return game.find_roblox_window() is not None
         return bool(ctypes.windll.user32.IsWindow(w.hwnd))
     except Exception:
         return False
@@ -281,7 +292,7 @@ def look(name):
     b = rule_box(by)
     x0, y0, cw, ch = game.client_rect(w)
     s = game.window_scale(w)
-    exact = (round(cw / s), round(ch / s)) in _sizes()
+    exact = stored(round(cw / s), round(ch / s)) is not None
     a = area(by, b, cw, ch, exact)
     a = (max(a[0], x0), max(a[1], y0), min(a[2], x0 + cw), min(a[3], y0 + ch))
     rb = (b[0] - a[0], b[1] - a[1], b[2] - a[0], b[3] - a[1])
@@ -408,22 +419,25 @@ def talk_up():
     if parts is None:
         return ''
     name_img, hold_img = (game.grab(p) for p in parts)
+    hold = ' '.join(merchant.read_lines(cv2.resize(hold_img, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)))
+    # every talk box shows "Click to skip."; a name read alone is mostly the Fishing window's title or place line
+    if not (game.fuzzy_has(hold, 'skip') or game.fuzzy_has(hold, 'click to skip')):
+        return ''
     words = [w for w in re.findall(r"[A-Za-z']{3,}", ' '.join(merchant.read_lines(name_img)))
              if game.fold(w) not in BEHIND]
-    hold = ' '.join(merchant.read_lines(cv2.resize(hold_img, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)))
-    if words or game.fuzzy_has(hold, 'skip') or game.fuzzy_has(hold, 'click'):
-        return ' '.join(words) or '?'
-    return ''
+    return ' '.join(words) or '?'
 
 
 def skip_talk(say=print, tries=8):
-    """Click through a talk box left up (one with no choices covers Fish and stops talking to Flarg). True if one was."""
+    """Click through a talk box left up (one with no choices can cover the Fish button and block talking to an NPC). True if one was."""
     name = talk_up()
     if not name:
         return False
     l, t, r, bottom = box('dialogueSkipDialogue')
     at = (round(l + 0.85 * (r - l)), (t + bottom) // 2)     # its right side, off our Fish button
     for n in range(tries):
+        if game.ABORT:                              # Stop: no more clicks
+            return True
         if dialogue_up():
             leave_dialogue(skip=True)
         else:

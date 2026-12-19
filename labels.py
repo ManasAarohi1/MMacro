@@ -198,7 +198,7 @@ def find(img, name, pxs, box=None, plane=None, ring=False):
     if g.std() < 1.0:
         return top
     if ring and (g > 64).sum() < 0.2 * outline(name, min(pxs)) * f:
-        return top                                          # hardly any of its colour: -1
+        return top                                          # too little of its colour: no match
     fr = min(1.0, ROUGH / (min(pxs) * f))
     for v, at, px in peaks(edges(resize(g, fr), 1.5), name, pxs, f * fr, ring):
         at = tuple(int(q / fr) for q in at)
@@ -265,7 +265,7 @@ def call(v):
     return True if v >= YES else (False if v < NO else None)
 
 
-# ---------------------------------------------------------------- Aura Storage: Equip / Unequip
+# Aura Storage: Equip / Unequip
 def green(img):
     """How green and bright: Equip's text."""
     c = img.astype(np.float32)
@@ -294,7 +294,7 @@ def equip_button(rgb):
     return None
 
 
-# ---------------------------------------------------------------- fishing: the red "Cannot Fish" note
+# Fishing: the red "Cannot Fish" note
 BODY = 'You do not have enough inventory space.'
 
 
@@ -312,7 +312,7 @@ def cannot_fish(crop, W, H):
     return True if body >= YES else None
 
 
-# ---------------------------------------------------------------- Biome Selector
+# Biome Selector
 DRIVES = {'Radiant Star Drive': (28, 115, 255), 'Infernal Flame Drive': (255, 55, 55),   # each row's text outline
           'Unknown Void Drive': (255, 255, 255), 'Corrupt Ruin Drive': (151, 46, 255),
           'Golden Dune Drive': (255, 188, 134), 'Chilling Frost Drive': (158, 236, 255),
@@ -350,7 +350,7 @@ def selector(img, W, H, want=None, picked=None):
         seen = max(seen, v)
         if v >= YES:
             break
-    if v < YES:                     # down only if none of its colours show; else OCR
+    if v < YES:                     # not up if no colour showed; else unsure, OCR decides
         return [] if seen < 0 else None
     r = px / (0.075 * h)
 
@@ -363,11 +363,11 @@ def selector(img, W, H, want=None, picked=None):
     s = 0.01 * h + 3
     status_y = my + 0.5 * h - 0.02 * 0.913 * h - 0.0375 * 0.913 * h
     calls = {}                    # warnings use their own red
-    for name, extra, c in (('RECHARGING...', 2.4, WARN), ('CONNECTION UNSTABLE', 0.0, WARN),     # 2.4 em: ' 75%'
+    for name, extra, c in (('RECHARGING...', 2.4, WARN), ('CONNECTION UNSTABLE', 0.0, WARN),     # 2.4 em: room for ' 75%'
                            ('BIOME SELECTOR IS READY TO BE USED', 0.0, colour[0]),
                            ('SENDING REQUEST...', 0.0, colour[0]), ('REQUEST SENT', 0.0, colour[0])):
         p = near(name, lw, 0.075 * 0.913 * h, extra)
-        x = lx + lw / 2 - extra * max(p) / 2           # centred line: RECHARGING... sits left
+        x = lx + lw / 2 - extra * max(p) / 2           # centred line; the extra width sits left
         calls[name] = find(img, name, p, around(name, p, x, status_y, s + 0.3 * max(p) * (extra > 0), s),
                            tinted(c, colour[1]), True)
     w1, w2 = calls['RECHARGING...'][0], calls['CONNECTION UNSTABLE'][0]

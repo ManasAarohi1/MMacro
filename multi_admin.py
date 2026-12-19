@@ -1,6 +1,7 @@
 # Ported from M.J.JARAM (https://github.com/ManasAarohi1/M.J.JARAM) by Jirach1, Cresqnt and Manas.
 # Licensed under the GNU Affero General Public License v3.0: see LICENSES/AGPL-3.0.md and NOTICE.
 """Multi-account admin (from M.J.JARAM): notes, groups, pings, bulk actions, clean up, backups, Account Manager import."""
+import ctypes
 import json
 import os
 import re
@@ -19,11 +20,11 @@ PATH = os.path.join(game.APP_DIR, 'alts_admin.json')     # user_id -> note, grou
 BACKUPS = os.path.join(game.APP_DIR, 'backups')
 KEEP = 30
 DAY_S = 86400
-FILE_MAX = 8 << 20              # a file inside a backup
+FILE_MAX = 8 << 20              # Bigger files in a backup are skipped on restore.
 FLAGS = ('nolink', 'bad', 'off')
 HIDDEN = {}                     # user_id -> windows we hid
 JOINED = {}                     # user_id -> (client start, first seen in the server)
-u32 = game.u32
+u32 = getattr(game, 'u32', None)
 _lock = threading.RLock()
 _extra = None
 
@@ -118,7 +119,7 @@ def stale(alts, days=30, use_days=True, never=False, flags=(), all_flags=False, 
 def show(uids, on):
     """Show or hide each alt's Roblox window; hidden ones keep running. How many windows changed."""
     n = 0
-    for uid in uids:
+    for uid in uids if hasattr(ctypes, 'windll') else ():       # no window hiding outside Windows
         run = multi_accounts.RUN.get(uid)
         hwnds = (HIDDEN.pop(uid, None) if on else None) or (multi_tools.windows_of(run['pid']) if run else [])
         for hwnd in hwnds:
@@ -160,7 +161,7 @@ def start(app, uids, link, restart=False, say=print):
                 if 'refused' in str(e):
                     put(uid, bad=True)
                 say(str(e))
-            except Exception as e:                          # type only: the text may hold a ticket
+            except Exception as e:                          # Log the error type only: the text may hold a sign-in ticket
                 say('%s: could not start (%s at %s)' % (a.get('name'), type(e).__name__, multi_accounts.where(e)))
             if a['cookie'] != old:
                 try:

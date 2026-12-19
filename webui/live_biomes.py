@@ -1,4 +1,4 @@
-"""Stats page data, the same numbers App._draw_stats and App._fill_biomes show. Files are re-read only when they change."""
+"""Stats page data: the same numbers the app's stats panel shows. Files are re-read only when they change."""
 import collections
 import os
 import time
@@ -25,7 +25,7 @@ def _day(ts):
 
 
 def this_run(app):
-    """(summary, record not saved yet, running) of the run here, or of the Background one while it plays."""
+    """(summary, unsaved record, running) of this run, or of the Background run while it plays."""
     m = mod(app)
     cfg = m.game.load_settings()
     if not app.running and not m.bgmode.WORKER and cfg.get('bg_on') is True:

@@ -1,4 +1,4 @@
-// Stats: run stats for a picked view and every biome seen while MMacro ran.
+// Run stats for the picked view, and the biomes seen so far.
 import { h, card, api, toast, enter, swap, animate, animateNumber, roll, enterList, dot, S } from '../app.js';
 
 const el = {};
@@ -11,7 +11,7 @@ const today = () => {
 };
 const whole = n => Math.round(n).toLocaleString('en-US');
 
-function value(node, v) {        // the app formats every number; tick the plain ones, roll the clock
+function value(node, v) {        // Plain numbers tick up, the clock rolls
   v = String(v);
   if (/^\d{1,3}(,\d{3})*$/.test(v)) return animateNumber(node, +v.replace(/,/g, ''), { format: whole });
   if (/^\d+\.\d$/.test(v)) return animateNumber(node, +v, { format: n => n.toFixed(1) });

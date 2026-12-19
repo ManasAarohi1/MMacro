@@ -1,4 +1,4 @@
-"""Macro and core and Accounts page data, read every second on the Tk thread."""
+"""Macro, core and Accounts page data, read every second on the Tk thread."""
 import time
 
 from webui.settings import mod
