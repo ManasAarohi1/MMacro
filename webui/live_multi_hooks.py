@@ -20,4 +20,5 @@ def live(app):
         paused = max([0.0] + [t - multi_hooks._now() for t in multi_hooks._until.values()])
     return {'hooks_found': _cache['v'], 'hooks_timing': multi_scope.timings(),
             'hooks_gate': dict(multi_hooks.STATS, queued=queued, paused=round(paused)),
-            'hooks_accounts': multi_hooks.account_names(app), 'hooks_biomes': multi_hooks.biome_names(app)}
+            'hooks_accounts': multi_hooks.account_names(app), 'hooks_biomes': multi_hooks.biome_names(app),
+            'hooks_everyone': list(multi_hooks.M(app).EVERYONE)}

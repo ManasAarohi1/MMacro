@@ -1,5 +1,5 @@
 // Accounts page part: multi_hooks. Biome webhooks, other webhooks, finds, your biomes, detection speed.
-import { h, card, row, toggle, text, select, button, buttons, dot, enterList, api, toast, S } from '../app.js';
+import { h, card, row, toggle, text, select, button, buttons, dot, enterList, api, toast, S, sureEveryone, sureOff } from '../app.js';
 import { ask, below, cap } from './macro.js';
 
 let el = {};
@@ -31,7 +31,7 @@ function editor() {                       // add or change one webhook
   const sends = h('div');
   const form = h('form', { class: 'add', hidden: true, autocomplete: 'off' },
     name, url, sends, h('p', { class: 'hp', text: 'Accounts: none picked = every account' }), who,
-    h('p', { class: 'hp', text: 'Biomes: Auto pings rare biomes and posts the rest. Ping uses the role id when given, else @everyone' }),
+    h('p', { class: 'hp', text: 'Biomes: Auto pings @everyone for Glitched, Dreamspace and Cyberspace and posts the rest. Ping uses the role id when given, else @everyone' }),
     table, buttons(h('button', { class: 'b2', type: 'button', text: 'Cancel', onclick: () => { form.hidden = true; } }),
       h('button', { class: 'b2 yes', type: 'submit', text: 'Save' })));
   let at = -1, rows = [];
@@ -46,7 +46,8 @@ function editor() {                       // add or change one webhook
       'aria-pressed': String(mine.has(n)), onclick: e => e.target.setAttribute('aria-pressed',
         String(e.target.getAttribute('aria-pressed') !== 'true')) })));
     rows = (S.live.hooks_biomes || []).map(b => {
-      const mode = pick(MODES, (k.modes || {})[b] || '', b + ' mode');
+      const rare = (S.live.hooks_everyone || []).includes(b.replace(/ /g, ''));
+      const mode = pick(MODES.filter(([v]) => !(rare && v === 'off')), (k.modes || {})[b] || '', b + ' mode');
       const role = input(b + ' role id', { placeholder: 'Role id', inputmode: 'numeric', style: 'width:150px;text-align:left' });
       role.value = (k.roles || {})[b] || '';
       return { b, mode, role, el: row(cap(b.toLowerCase()), '', mode, role) };
@@ -59,7 +60,11 @@ function editor() {                       // add or change one webhook
     e.preventDefault();
     const k = { name: name.value.trim(), url: url.value.trim(), modes: {}, roles: {}, off: sends.querySelector('.chips')._v,
       accounts: [...who.children].filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent) };
+    const old = ((S.settings.multi_hooks || [])[at] || {}).modes || {}, rare = new Set(S.live.hooks_everyone || []);
     for (const r of rows) {
+      if (r.mode._v === 'ping' && !r.role.value.trim() && !rare.has(r.b.replace(/ /g, '')) && old[r.b] !== 'ping'
+          && !await sureEveryone(cap(r.b.toLowerCase()))) return;
+      if (r.mode._v === 'off' && old[r.b] !== 'off' && !await sureOff(cap(r.b.toLowerCase()))) return;
       if (r.mode._v) k.modes[r.b] = r.mode._v;
       if (r.role.value.trim()) k.roles[r.b] = r.role.value.trim();
     }

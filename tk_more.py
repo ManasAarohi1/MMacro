@@ -62,6 +62,12 @@ CARDS = {
         ('Eden', [('eden_leave', 'Leave limbo in', 'Biomes')]),
     ],
     'discord': [
+        ('Biome pings', [
+            ('biome_pings', 'Biome pings', 'Per biome: off, post, everyone, or user ids (commas, & before a role id). '
+             'Unlisted: @everyone for Glitched, Dreamspace and Cyberspace, post the rest'),
+            ('merchant_pings', 'Merchant pings', 'Per merchant (Rin, Mari, Jester, Boss, Sinister P.): off, post, '
+             'everyone, or ids. Unlisted: post'),
+        ]),
         ('Remote bot', [
             ('bot_on', 'Remote bot on', 'Runs while MMacro is open'),
             ('bot_token', 'Bot token', 'From the Discord Developer Portal'),

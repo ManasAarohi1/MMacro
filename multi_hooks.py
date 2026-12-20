@@ -16,6 +16,7 @@ import multi_accounts
 import multi_scope
 
 MODES = ('off', 'post', 'ping')
+RARE = ('GLITCHED', 'DREAMSPACE', 'CYBERSPACE')        # @everyone unless the user picks otherwise, never off
 SINISTER = ('Boss', 'Sinister P.')
 MAX_WAIT_S = 60.0           # longer rate-limit wait: the post is dropped
 PLAYER_BATCH_S = 60.0       # player joins in one server go out as one post
@@ -197,7 +198,8 @@ def _link(app, who, cfg):
 
 def mode_of(hook, name, rare):
     """off / post / ping for this biome on this webhook; unset = ping rare biomes, post the rest."""
-    return hook.get('modes', {}).get(name) or ('ping' if rare else 'post')
+    mode = hook.get('modes', {}).get(name)
+    return mode if mode and not (rare and mode == 'off') else 'ping' if rare else 'post'    # rare ones are never off
 
 
 def event(app, kind, name, server, data):
@@ -233,11 +235,12 @@ def _event(app, kind, name, server, data):
     fields = [('Private server', m.server_field(link), True), ('Accounts', ', '.join(who) or name, True)]
     if kind == 'merchant':
         url = clean(cfg.get('multi_hook_sinister' if data in SINISTER else 'multi_hook_merchant'))
-        if url:
+        ping = m.merchant_ping(data)
+        if url and ping is not None:
             title = {'Boss': 'Sinister S. has spawned', 'Sinister P.': 'Sinister P. has spawned'}.get(
                 data, 'Merchant Arrived - %s' % data)
             _post(app, url, title, 'Found <t:%d:R>' % m.utc_now(), m.MERCHANT_COLOURS.get(data, m.EMBED_GOLD),
-                  'Merchant', fields)
+                  'Merchant', fields, ping)
         return
     if m.MAIN_NAME in who and getattr(m.questboard, 'IN_PUBLIC', False):
         return
@@ -246,7 +249,7 @@ def _event(app, kind, name, server, data):
     colour = int(own['colour'][1:], 16) if own.get('colour') else m.biome_colour(data)
     timer = own.get('timer') or m.CONCERTS.get(base)
     found = 'Found <t:%d:R>' % m.utc_now() + ('\nEnds <t:%d:R>' % (m.utc_now() + timer) if timer else '')
-    rare = m.is_rare(data)
+    rare = m.pings_everyone(data)
     for hook in cfg.get('multi_hooks') or []:
         mode = mode_of(hook, base, rare)
         if mode == 'off' or hook.get('off') or hook.get('accounts') and not set(hook['accounts']) & set(who):
@@ -320,6 +323,8 @@ def check_hooks(v):
         modes, roles = h.get('modes', {}), h.get('roles', {})
         if not isinstance(modes, dict) or not all(isinstance(k, str) and x in MODES for k, x in modes.items()):
             raise ValueError('biome modes are off, post or ping')
+        if any(x == 'off' and k.replace(' ', '') in RARE for k, x in modes.items()):
+            raise ValueError('Glitched, Dreamspace and Cyberspace can\'t be turned off')
         if not isinstance(roles, dict) or not all(isinstance(k, str) and isinstance(x, str) and ROLE.fullmatch(x)
                                                   for k, x in roles.items()):
             raise ValueError('a role ping needs the role id (numbers)')

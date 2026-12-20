@@ -197,6 +197,21 @@ export function modal({ title = '', text = '', buttons = [['OK', true]], safe = 
   return p;
 }
 
+// Two warnings, two confirms: @everyone on a biome or merchant that comes often.
+export async function sureEveryone(n) {
+  const no = ['Cancel', false];
+  return await modal({ title: '@everyone for ' + n + '?', safe: false, buttons: [no, ['Continue', true]],
+    text: n + ' is not rare enough for this. It comes often, so everyone in your Discord server would be pinged again and again.' })
+    && await modal({ title: 'Are you sure?', safe: false, buttons: [no, ['Ping everyone', true]],
+      text: 'Every member of the server gets a ping each time ' + n + ' starts. Many people mute or leave servers that do this.' });
+}
+
+// Turning a biome off: glitch hunts want every biome sent.
+export async function sureOff(n) {
+  return await modal({ title: 'Turn ' + n + ' off?', safe: false, buttons: [['Cancel', false], ['Turn off', true]],
+    text: 'Glitch hunts usually require all biome messages to be sent. Stats still count ' + n + ' either way.' });
+}
+
 // The app's questions (live.dialogs), one at a time; a question the app gave up on closes by itself.
 let asking = null;
 const answered = new Set();

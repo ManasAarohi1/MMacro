@@ -176,7 +176,7 @@ def hexcolour(n):
 
 TITLE = 'MMacro'
 MAIN_NAME = 'Main account'              # the main's log in the server list
-VERSION = '1.5.1'
+VERSION = '1.5.2'
 RELEASE_PAGE = 'https://github.com/ManasAarohi1/MMacro/releases/latest'
 RELEASES = os.environ.get('MMACRO_UPDATE_URL') or 'https://api.github.com/repos/ManasAarohi1/MMacro/releases/latest'
 INVITE = 'https://discord.gg/oppression'
@@ -450,6 +450,8 @@ BIOME_COLOURS = {'NORMAL': 0xB5BAC1, 'WINDY': 0x9ED9FF, 'RAINY': 0x4A7BD0, 'SNOW
                  'GRAVEYARD': 0x5E6B5A, 'PUMPKIN MOON': 0xFF7A1A, 'BLOOD RAIN': 0x8B0A1A,
                  'うっせぇわ': 0xFF2336, '唱': 0xFFB226, '踊': 0x2DD5FF, 'ビバリウム': 0x99D2EB, 'モンストロ': 0xD742FF}
 PING = {'GLITCHED', 'DREAMSPACE', 'CYBERSPACE', 'SINGULARITY'}
+EVERYONE = multi_hooks.RARE
+PING_IDS = re.compile(r'&?\d{15,25}')
 CLIP_COLOURS = ((10 ** 10, 0xFFC94D), (10 ** 9, 0xB38CFF), (10 ** 8, 0x58B9FF), (1, EMBED_GOOD))  # by rarity
 MERCHANT_COLOURS = {'Rin': 0xFF8C00, 'Mari': 0xFFD700, 'Jester': 0x9B59B6, 'Boss': 0x6A0DAD, 'Sinister P.': 0x6A0DAD}
 
@@ -516,13 +518,41 @@ def is_rare(name):
     return any(p in squashed for p in PING)
 
 
+def pings_everyone(name):
+    return base_biome(name).replace(' ', '') in EVERYONE
+
+
+def biome_ping(name, alert=True):
+    """Mention text for a biome start ('' = post only), None = send nothing. Setting biome_pings:
+    {biome: 'off' | 'post' | 'everyone' | ids}, an id with & in front is a role."""
+    mode = (game.load_settings().get('biome_pings') or {}).get(base_biome(name)) or 'auto'
+    if mode == 'auto' or mode == 'off' and pings_everyone(name):          # rare ones are never off
+        mode = 'everyone' if pings_everyone(name) else 'post'
+    return mentions(mode, alert)
+
+
+def merchant_ping(name):
+    """Same for a merchant (setting merchant_pings, keyed like MERCHANT_COLOURS); unset = post only."""
+    return mentions((game.load_settings().get('merchant_pings') or {}).get(name) or 'post')
+
+
+def mentions(mode, alert=True):
+    if mode == 'off':
+        return None
+    if not alert or mode == 'post':
+        return ''
+    if mode == 'everyone':
+        return '@everyone'
+    return ' '.join('<@&%s>' % i[1:] if i[0] == '&' else '<@%s>' % i for i in PING_IDS.findall(mode))
+
+
 def stays(name):
     """A rejoin now would lose this biome."""
     return is_rare(name) or base_biome(name) in CONCERTS
 
 
 class BiomeWatcher:
-    """Tracks biome changes; rare ones alert once per cooldown, even at start."""
+    """Tracks biome changes; each biome pings once per cooldown, even at start."""
 
     def __init__(self, cooldown=300.0):
         self.cooldown = cooldown
@@ -539,7 +569,7 @@ class BiomeWatcher:
         now = time.time() if now is None else now
         self.current = name
         last = self._last_alert.get(name)
-        alert = is_rare(name) and (last is None or now - last >= self.cooldown)
+        alert = last is None or now - last >= self.cooldown
         if alert:
             self._last_alert[name] = now
         return name, alert
@@ -656,8 +686,8 @@ def span(seconds):
     return '%dh %dm' % divmod(m, 60) if m >= 60 else '%dm' % m if m else '<1m'
 
 
-def post_biome(webhook_url, name, ping=True, server='', running=None, here=None, shot=None):
-    """@everyone only when `ping`. Run and server times when given; `shot` = PNG under it."""
+def post_biome(webhook_url, name, ping='', server='', running=None, here=None, shot=None):
+    """`ping` = mentions text. Run and server times when given; `shot` = PNG under it."""
     fields = [('Private server', server_field(server), True)]
     if running is not None:
         fields += [('Running', span(running), True), ('This server', span(here), True)]
@@ -665,19 +695,22 @@ def post_biome(webhook_url, name, ping=True, server='', running=None, here=None,
     if base_biome(name) in CONCERTS:
         found += '\nEnds <t:%d:R>' % (utc_now() + CONCERTS[base_biome(name)])
     post_event(webhook_url, 'Biome Started - %s' % pretty(name), found,
-               biome_colour(name), 'Biome', fields, '@everyone' if ping else '', shot=shot,
+               biome_colour(name), 'Biome', fields, ping, shot=shot,
                footer=False)
 
 
 def post_merchant(webhook_url, name, server='', accounts=()):
     """`accounts` = who is in that server (multi-account mode)."""
+    ping = merchant_ping(name)
+    if ping is None:
+        return
     title = {'Boss': 'Sinister S. has spawned', 'Sinister P.': 'Sinister P. has spawned'}.get(
         name, 'Merchant Arrived - %s' % name)
     fields = [('Private server', server_field(server), True)]
     if accounts:
         fields.append(('Accounts', ', '.join(accounts), True))
     post_event(webhook_url, title, 'Found <t:%d:R>' % utc_now(),
-               MERCHANT_COLOURS.get(name, EMBED_GOLD), 'Merchant', fields, footer=False)
+               MERCHANT_COLOURS.get(name, EMBED_GOLD), 'Merchant', fields, ping, footer=False)
 
 
 def post_shot(webhook_url, title, colour, ping='', detail='', area='Macro', fields=()):
@@ -2280,8 +2313,9 @@ class App:
         if not multi_scope.allow(kind, data, server):
             return
         note('multi', 'alt_%s name="%s" server=%s' % (kind, data, (server or '')[:8]))
-        if kind == 'biome' and not questboard.IN_PUBLIC and not game.load_settings().get('multi_hooks'):
-            post_biome(self.url, data, ping=is_rare(data), server=self.server_link)
+        ping = biome_ping(data) if kind == 'biome' else None
+        if ping is not None and not questboard.IN_PUBLIC and not game.load_settings().get('multi_hooks'):
+            post_biome(self.url, data, ping, server=self.server_link)
         elif kind == 'merchant':
             post_merchant(self.url, data, self.server_link, who)
 
@@ -3234,10 +3268,11 @@ class App:
             append_history(name)
             server = self.server_link or game.load_settings().get('private_server', '')
             times = (time.time() - self.run_wall, time.monotonic() - self.joined_at) if self.running else (None, None)
-            if not questboard.IN_PUBLIC:                  # a hunt's public server: nobody wants that link
-                post_biome(url, name, ping=alert, server=server, running=times[0], here=times[1],
+            ping = biome_ping(name, alert)
+            if ping is not None and not questboard.IN_PUBLIC:     # a hunt's public server: nobody wants that link
+                post_biome(url, name, ping, server=server, running=times[0], here=times[1],
                            shot=game.shot_png() if url and name in CONCERTS else None)
-            self._set(biome=(pretty(name), ACCENT if alert else DIM), recent=True)
+            self._set(biome=(pretty(name), ACCENT if is_rare(name) else DIM), recent=True)
         return last_aura
 
     def clip_aura(self, aura, line):
