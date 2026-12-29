@@ -178,7 +178,8 @@ def find(aura, halt, say, skip=()):
     """Click searched cells (minus `skip`) until the panel names `aura`; the cell or None."""
     if halt() or not points.click(REGULAR, 0.2):
         return None
-    for term in dict.fromkeys(t for t in search_terms(aura) if t):
+    word = max(re.findall(r'[A-Za-z0-9]{3,}', aura), key=len, default='')      # last try: its label may lack the symbols
+    for term in dict.fromkeys(t for t in (*search_terms(aura), word) if t):
         if not points.click('auraStorageAuraSearchContent', 0.15):
             return None
         game.type_term(term)

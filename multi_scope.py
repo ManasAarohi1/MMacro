@@ -185,7 +185,7 @@ def _line(name, a, line, out):
         a['pending'] = m.group(1).lower()
     elif game.GAME_OUTPUT in line:
         return
-    elif any(k in line for k in game.LOST):
+    elif game.lost_line(line):
         _leave(name, a, game._lost_reason(line), out)
     elif any(k in line for k in game.JOINED) and a['pending'] and a['pending'] != a['job']:
         _leave(name, a, 'moved server', out)

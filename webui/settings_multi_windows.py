@@ -16,7 +16,7 @@ def _afk_accounts(app, v):
             raise ValueError('not one of the actions')
         hold = o.get('hold_ms', 400)
         if isinstance(hold, bool) or not isinstance(hold, int) or not 50 <= hold <= 5000:
-            raise ValueError('key hold is 50 to 5000 ms')
+            raise ValueError('the key hold time must be 50 to 5000 ms')
         if not isinstance(o.get('alternate', False), bool):
             raise ValueError('alternate is on or off')
 

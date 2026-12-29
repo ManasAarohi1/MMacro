@@ -6,7 +6,6 @@ _URL = dict(kind='text', store='cfg', default='', max=400, pattern=r'https://\S{
 EXTRA = {
     'multi_hooks': dict(kind='json', store='cfg', default=[], check=lambda app, v: multi_hooks.check_hooks(v)),
     'multi_hook_merchant': _URL,
-    'multi_hook_sinister': _URL,
     'multi_hook_players': _URL,
     'multi_hook_report': _URL,
     'multi_hook_skip_unknown': dict(kind='bool', store='cfg', default=False),

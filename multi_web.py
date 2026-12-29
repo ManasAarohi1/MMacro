@@ -97,7 +97,7 @@ def _result(status, data, unblock):
         return 'already'
     if status == 401:
         return 'signed out'
-    return 'failed (HTTP %s)%s' % (status, _why(data))
+    return 'did not work (HTTP %s)%s' % (status, _why(data))
 
 
 def block_all(accounts, names, unblock, say, wait=time.sleep):
@@ -140,39 +140,40 @@ def server_link(acct, price=None, wait=time.sleep):
     if status == 401:
         return '', 'signed out'
     if status != 200 or not isinstance(data, dict):
-        return '', 'lookup failed (HTTP %s)' % status
+        return '', 'could not look it up (HTTP %s)' % status
     uid = str(acct.get('user_id'))
     own = [s for s in data.get('data') or [] if isinstance(s, dict) and s.get('vipServerId')
            and str((s.get('owner') or {}).get('id', uid)) == uid]
-    sid, made = (own[0]['vipServerId'], '') if own else (None, 'made one, ')
+    sid, made = (own[0]['vipServerId'], '') if own else (None, 'made a private server, ')
     if not sid:
         if price is None:
-            return '', 'has no private server'
+            return '', 'it has no private server'
         wait(PACE_S)
         status, data = _api(acct, UNIVERSE % PLACE, wait=wait)
         uni = data.get('universeId') if isinstance(data, dict) else None
         if not uni:
-            return '', 'game lookup failed (HTTP %s)' % status
+            return '', 'could not look up the game (HTTP %s)' % status
         wait(PACE_S)
         status, data = _api(acct, CREATE % uni, {'name': str(acct.get('name') or 'MMacro')[:50], 'expectedPrice': int(price)}, wait)
         sid = (data.get('vipServerId') or data.get('id')) if isinstance(data, dict) else None
         if status not in (200, 201) or not sid:
-            return '', 'not made (HTTP %s)%s' % (status, _why(data))
+            return '', 'could not make one (HTTP %s)%s' % (status, _why(data))
     wait(PACE_S)
     status, data = _api(acct, VIP % sid, wait=wait)
     if status != 200:
-        return '', made + 'link lookup failed (HTTP %s)' % status
+        return '', made + 'could not get its link (HTTP %s)' % status
     if isinstance(data, dict) and data.get('active') is False:
-        return '', made + 'its server is off'
+        return '', made + 'its private server is turned off'
     link = link_of(data)
-    return link, made + ('link saved' if link else 'no link yet: make one on its Roblox server page')
+    return link, made + ('link saved' if link else 'it has no link yet. Make one on its private server page on '
+                                                   'Roblox')
 
 
 def grab_links(accounts, price, say, wait=time.sleep):
     """Each alt without its own link gets its private server's link in acct['link']."""
     for a in accounts:
         if a.get('link'):
-            say('%s: has a link already, skipped' % a.get('name'))
+            say('%s: already has a link' % a.get('name'))
             continue
         link, said = server_link(a, price, wait)
         if link:

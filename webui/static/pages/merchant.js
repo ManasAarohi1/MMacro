@@ -25,8 +25,8 @@ async function add(name) {
 async function usePreset(name) {      // replaces this merchant's list
   const want = META.settings.buy_items?.presets?.[el.m]?.[name];
   if (!want) return;
-  if (Object.keys(items()).length && !await modal({ title: 'Load preset', text: `Replace ${el.m}'s list with ${name}?`,
-    buttons: [['Cancel', false], ['Replace', true]] })) return;
+  if (Object.keys(items()).length && !await modal({ title: 'Load preset', text: `This replaces ${el.m}'s list with ${name}.`,
+    buttons: [['Cancel', false], ['Replace', true]], safe: false, wait: 3 })) return;
   save(Object.fromEntries(want.map(n => [n, ''])));
 }
 
@@ -48,7 +48,7 @@ function itemRow(name) {
   qty.addEventListener('change', () => {
     const t = qty.value.replace(/[,\s]/g, '');
     const q = t === '' ? '' : /^\d+$/.test(t) && +t > 0 ? +t : NaN;
-    if (Number.isNaN(q)) { qty.value = items()[name] ?? ''; toast('Amount is a whole number, or empty for all', 'bad'); return; }
+    if (Number.isNaN(q)) { qty.value = items()[name] ?? ''; toast('Use a whole number, or empty to buy all', 'bad'); return; }
     save({ ...items(), [name]: q });
   });
   const x = h('button', { class: 'shop-x', type: 'button', 'aria-label': 'Remove ' + name, title: 'Remove' });
@@ -84,11 +84,11 @@ function draw(v = lists()) {
   if (key !== el.names) {
     el.names = key;
     enterList(el.list, names.length ? names : [''], n => n,
-      n => n ? itemRow(n) : h('div', { class: 'empty', text: `Nothing on ${el.m}'s list yet` }));
-    el.pick.replaceChildren(h('option', { value: '', text: 'List' }),
+      n => n ? itemRow(n) : h('div', { class: 'empty', text: `No items for ${el.m} yet` }));
+    el.pick.replaceChildren(h('option', { value: '', text: 'All items' }),
       ...(META.settings.buy_items?.items || []).filter(n => !(n in mine)).map(n => h('option', { value: n, text: n })));
     const presets = Object.keys(META.settings.buy_items?.presets?.[el.m] || {});
-    el.preset.replaceChildren(h('option', { value: '', text: 'Preset' }), ...presets.map(n => h('option', { value: n, text: n })));
+    el.preset.replaceChildren(h('option', { value: '', text: 'Presets' }), ...presets.map(n => h('option', { value: n, text: n })));
     el.preset.hidden = !presets.length;
     el.count.hidden = el.head.hidden = !names.length;
     animateNumber(el.num, names.length);
@@ -115,34 +115,34 @@ export default {
     el.count = h('span', { class: 'meta' }, el.num, ' chosen');
 
     const merchants = card({ title: 'Merchants', cls: 'shop-mc' },
-      toggle('merchant_on', 'Merchant detection', 'Tells you when a merchant shows up'),
-      row('Auto merchant collection', 'Teleports to merchants and buys the items below',
-        sub(h('span', { text: 'Teleport to' }), chips('collect_merchants', { label: 'Teleport to' })),
-        switchEl('collect_on', 'Auto merchant collection')),
+      toggle('merchant_on', 'Merchant Detection', 'Discord message when a merchant arrives'),
+      row('Auto Merchant Buying', 'Teleports to the merchant and buys items below. Needs Merchant Detection',
+        sub(h('span', { text: 'Buy from' }), chips('collect_merchants', { label: 'Buy from' })),
+        switchEl('collect_on', 'Auto Merchant Buying')),
       h('div', { class: 'shop-list' },
-        h('h3', { class: 'h' }, 'Items to buy', el.count),
-        h('p', { class: 'hp shop-hint', text: 'Each merchant buys only its own list. Leave Amount empty to buy all they have' }),
+        h('h3', { class: 'h' }, 'Items to Buy', el.count),
+        h('p', { class: 'hp shop-hint', text: 'Each merchant has its own list. Empty amount: buy as many as possible' }),
         h('div', { class: 'shop-tabs' }, tabs()),
         h('div', { class: 'shop-add' }, el.add, el.pick, el.preset, button('Add', () => add(el.add.value))),
         el.head = h('div', { class: 'shop-head', 'aria-hidden': 'true' }, h('span'), h('span', { text: 'Amount' }), h('span')),
         el.list));
 
-    const eden = switchEl('eden_on', 'Eden detector');
+    const eden = switchEl('eden_on', 'Eden Detector');
     eden.addEventListener('change', e => {      // capture runs first: never ask the app, which would pop its own box
       if (!eden.checked || !S.settings.fish_on) return;
       e.stopImmediatePropagation();
       eden.checked = false;
-      toast("Fishing and Eden can't run together. Turn off Auto fishing first.", 'bad', 5000);
+      toast("Auto Fishing and Eden Detector can't run together. Turn off Auto Fishing first.", 'bad', 5000);
     }, { capture: true });
 
     const edenCard = card({ title: 'Eden' },
-      row('Eden detector', 'Pings your webhook when Eden shows up', eden),
-      row('Walk to Eden', 'Set Contract only if its click misses',
-        button('Set Contract', 'calibrate', { args: { only: 'contract' } }), switchEl('eden_path', 'Walk to Eden')),
-      toggle('eden_record', 'Record Eden', 'Saves a 60 second clip of Eden'),
-      row('Leave limbo in', 'Resets to main world to roll in these biomes, Goes back to limbo after biome ends.',
-        sub(chips('eden_leave', { label: 'Leave limbo in' }))),
-      row('Discord user to ping', 'Discord user id pinged for Eden',
+      row('Eden Detector', 'Discord message when Eden shows up', eden),
+      row('Walk to Eden', 'Walks to Eden for the contract. Use Set button only if it misses',
+        button('Set button', 'calibrate', { args: { only: 'contract' } }), switchEl('eden_path', 'Walk to Eden')),
+      toggle('eden_record', 'Record Eden', 'Saves a 60 second video when Eden shows up'),
+      row('Leave Limbo for These Biomes', 'Rolls in the main world while one of these is on, then back to limbo',
+        sub(chips('eden_leave', { label: 'Leave limbo for these biomes' }))),
+      row('Discord Ping', 'Discord user ID to ping when Eden shows up',
         text('eden_ping', { width: 180, mono: true, placeholder: 'User ID', label: 'Discord user id pinged for Eden' })));
 
     root.append(merchants, edenCard);

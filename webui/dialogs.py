@@ -7,6 +7,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, simpledialog
 
+import warn
 from webui import live_core
 
 TIMEOUT_S = 300                 # unanswered: the safe answer
@@ -59,9 +60,9 @@ def _wait(done):
     app.root.wait_variable(flag)
 
 
-def _ask(kind, title, text, buttons, safe, field=None):
+def _ask(kind, title, text, buttons, safe, field=None, wait=0):
     d = {'id': next(_ids), 'kind': kind, 'title': str(title or ''), 'text': str(text or ''),
-         'buttons': buttons, 'safe': safe, 'field': field}
+         'buttons': buttons, 'safe': safe, 'field': field, 'wait': wait}
     box = {'d': d, 'done': threading.Event(), 'value': safe}
     with _lock:
         _open[d['id']] = box
@@ -93,6 +94,10 @@ def askstring(title, prompt, **kw):
     return _ask('askstring', title, prompt, [['OK', True], ['Cancel', None]], None, field)
 
 
+def sure(title, text, parent=None):
+    return _ask('sure', title, text, [YES, NO], False, wait=warn.WAIT_S)
+
+
 def pending():
     with _lock:
         return [b['d'] for b in _open.values()]
@@ -119,7 +124,7 @@ def install(app):
     global _app
     _app = app
     swaps = [(messagebox, n, _shower(n)) for n in ('showinfo', 'showwarning', 'showerror')]
-    swaps += [(messagebox, n, _asker(n)) for n in ASKS] + [(simpledialog, 'askstring', askstring)]
+    swaps += [(messagebox, n, _asker(n)) for n in ASKS] + [(simpledialog, 'askstring', askstring), (warn, 'sure', sure)]
     for mod, name, fn in swaps:
         _real.setdefault((mod, name), getattr(mod, name))
         setattr(mod, name, fn)

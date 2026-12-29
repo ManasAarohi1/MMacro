@@ -42,13 +42,13 @@ def _num(v, lo, hi, what, whole=True):
 def _text(v, what, most=NAME_LEN, empty=False):
     if not isinstance(v, str) or len(v) > most or (not empty and not v.strip()) \
             or any(ord(c) < 32 or ord(c) > 0xFFFF for c in v):
-        raise ValueError('%s: up to %d plain characters' % (what, most))
+        raise ValueError('%s: %d characters at most' % (what, most))
     return v.strip() if not empty else v
 
 
 def _names(v, what):
     if not isinstance(v, list) or len(v) > NAMES_MAX:
-        raise ValueError('%s: a list of up to %d names' % (what, NAMES_MAX))
+        raise ValueError('%s: %d names at most' % (what, NAMES_MAX))
     return [_text(x, what) for x in v]
 
 
@@ -61,18 +61,18 @@ def _step(s):
     _only(s, ('do', 'x', 'y', 'key', 'ms', 'text'), 'step')
     do = s.get('do')
     if do == 'click':
-        return {'do': do, 'x': _num(s.get('x'), 0, 1, 'Click x', False), 'y': _num(s.get('y'), 0, 1, 'Click y', False)}
+        return {'do': do, 'x': _num(s.get('x'), 0, 1, 'Click X', False), 'y': _num(s.get('y'), 0, 1, 'Click Y', False)}
     if do == 'key':
         if s.get('key') not in KEYS:
             raise ValueError('Key must be one of: %s' % ' '.join(KEYS))
-        return {'do': do, 'key': s['key'], 'ms': _num(s.get('ms', 50), 0, 5000, 'Key hold ms')}
+        return {'do': do, 'key': s['key'], 'ms': _num(s.get('ms', 50), 0, 5000, 'Key hold time')}
     if do == 'type':
         text = _text(s.get('text'), 'Text', TEXT_LEN, True)
         if not text:
             raise ValueError('Text is empty')
         return {'do': do, 'text': text}
     if do == 'wait':
-        return {'do': do, 'ms': _num(s.get('ms'), 0, 10000, 'Wait ms')}
+        return {'do': do, 'ms': _num(s.get('ms'), 0, 10000, 'Wait time')}
     raise ValueError('A step is click, key, type or wait')
 
 
@@ -83,35 +83,35 @@ def _ms(steps):
 def clean(rows):
     """Rows from the page or config.json, checked; ValueError says what is wrong."""
     if not isinstance(rows, list) or len(rows) > ROWS_MAX:
-        raise ValueError('Up to %d rows' % ROWS_MAX)
+        raise ValueError('At most %d actions' % ROWS_MAX)
     out, seen = [], set()
     for r in rows:
         _only(r, ('name', 'on', 'accounts', 'every', 'biomes', 'not_biomes', 'pixel', 'steps'), 'row')
-        name = _text(r.get('name'), 'Row name')
+        name = _text(r.get('name'), 'Action name')
         if name.lower() in seen:
-            raise ValueError('Two rows are called %s' % name)
+            raise ValueError('Two actions are called %s' % name)
         seen.add(name.lower())
         if not isinstance(r.get('on', False), bool):
             raise ValueError('%s: on must be true or false' % name)
         acc = r.get('accounts', 'all')
         steps = r.get('steps')
         if not isinstance(steps, list) or not 1 <= len(steps) <= STEPS_MAX:
-            raise ValueError('%s: 1 to %d steps' % (name, STEPS_MAX))
+            raise ValueError('%s: needs 1 to %d steps' % (name, STEPS_MAX))
         steps = [_step(s) for s in steps]
         if _ms(steps) > ROW_MS_MAX:
-            raise ValueError('%s: waits, holds and text add up to over %d s' % (name, ROW_MS_MAX // 1000))
+            raise ValueError('%s takes too long. All its steps together can take %d s at most' % (name, ROW_MS_MAX // 1000))
         px = r.get('pixel')
         if px is not None:
             _only(px, ('x', 'y', 'colour', 'tol'), 'pixel')
             if not isinstance(px.get('colour'), str) or not _COLOUR.match(px['colour']):
-                raise ValueError('%s: colour like #12ab9f' % name)
-            px = {'x': _num(px.get('x'), 0, 1, 'Pixel x', False), 'y': _num(px.get('y'), 0, 1, 'Pixel y', False),
+                raise ValueError('%s: the colour must look like #12ab9f' % name)
+            px = {'x': _num(px.get('x'), 0, 1, 'Colour Check x', False), 'y': _num(px.get('y'), 0, 1, 'Colour Check y', False),
                   'colour': px['colour'].lower(), 'tol': _num(px.get('tol', 20), 0, 255, 'Tolerance')}
         out.append({'name': name, 'on': r.get('on', False), 'steps': steps, 'pixel': px,
-                    'accounts': 'all' if acc == 'all' else _names(acc, 'Accounts'),
-                    'every': _num(r.get('every', 10), 1, EVERY_MAX, 'Every (minutes)'),
-                    'biomes': [b.upper() for b in _names(r.get('biomes', []), 'Only in biomes')],
-                    'not_biomes': [b.upper() for b in _names(r.get('not_biomes', []), 'Not in biomes')]})
+                    'accounts': 'all' if acc == 'all' else _names(acc, 'Alts'),
+                    'every': _num(r.get('every', 10), 1, EVERY_MAX, 'Repeat Every'),
+                    'biomes': [b.upper() for b in _names(r.get('biomes', []), 'Only in Biomes')],
+                    'not_biomes': [b.upper() for b in _names(r.get('not_biomes', []), 'Not in Biomes')]})
     return out
 
 
@@ -254,10 +254,10 @@ def test(app, name, say, busy=None):
     """Run one saved row now on its alts, timer and biome ignored. Waits up to 2 min for the main to rest."""
     row = next((r for r in rows() if r['name'] == name), None)
     if row is None:
-        raise ValueError('Save the row first')
+        raise ValueError('Save the action first')
     alts = targets(app, row)
     if not alts:
-        raise ValueError('None of its alts is running')
+        raise ValueError('None of its alts are open')
     busy = busy or (lambda: app.running and not app.resting)
 
     def go():

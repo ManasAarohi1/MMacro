@@ -80,8 +80,11 @@ export function enter(el, dy = 6) {      // fade and slide in once
 export function swap(el, change) {      // cross-fade: out, change(), back in
   const out = animate(el, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-3px)' }],
     { duration: 110, easing: 'ease-in' });
-  const go = () => { change(); enter(el, 3); };
-  if (out) out.onfinish = go; else change();
+  if (!out || document.hidden) { change(); return; }     // a hidden window plays nothing, so nothing would call back
+  let gone = false;
+  const go = () => { if (gone) return; gone = true; change(); enter(el, 3); };
+  out.onfinish = go;
+  setTimeout(go, 400);
 }
 
 export function animateNumber(el, to, { format = n => Math.round(n).toLocaleString(), ms = 500 } = {}) {
@@ -127,8 +130,10 @@ export function enterList(el, items, keyOf, make) {   // keyed rows; new ones sl
     }
     return row;
   });
+  const at = document.activeElement;              // moving a row takes the focus out of it
   if (rows.length !== el.children.length || rows.some((r, i) => r !== el.children[i]))
     el.replaceChildren(...rows);          // same rows in the same order: leave them, no relayout, focus kept
+  if (at !== document.activeElement && el.contains(at)) at.focus();
   for (const row of rows) if (row._new) {
     row._new = false;
     animate(row, [{ opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'none' }], { duration: 260 });
@@ -137,6 +142,8 @@ export function enterList(el, items, keyOf, make) {   // keyed rows; new ones sl
 
 // ------------------------------------------------------------------ toasts
 export function toast(text, kind = '', ms = 3000) {
+  text = String(text);
+  if (kind === 'bad') text = text.charAt(0).toUpperCase() + text.slice(1);
   const box = document.getElementById('toasts');
   const t = h('div', { class: 'toast ' + kind, role: kind === 'bad' ? 'alert' : 'status' },
     h('span', { class: 'dt' }), h('span', { text }), h('button', { 'aria-label': 'Close', text: '×', onclick: () => gone() }));
@@ -159,7 +166,7 @@ export const GONE = Symbol('gone');
 
 // Resolves with the picked button's value (the typed text for a field's OK, null for Cancel);
 // Escape gives `safe`. The promise's close(v) shuts it from outside.
-export function modal({ title = '', text = '', buttons = [['OK', true]], safe = null, field = null } = {}) {
+export function modal({ title = '', text = '', buttons = [['OK', true]], safe = null, field = null, wait = 0 } = {}) {
   let close;
   const p = new Promise(done => {
     const shell = document.querySelector('.shell');
@@ -167,10 +174,20 @@ export function modal({ title = '', text = '', buttons = [['OK', true]], safe = 
       autocomplete: 'off', 'aria-label': title || 'Answer', style: 'width:100%;text-align:left' }) : null;
     if (input) input.value = field.value || '';
     const btns = buttons.map(([label, v]) => h('button', { class: 'b2', type: 'button', text: label, onclick: () => close(v) }));
+    // Yes buttons stay locked for `wait` seconds, counting down.
+    btns.forEach((b, i) => {
+      if (!wait || buttons[i][1] !== true) return;
+      let left = wait;
+      const tick = () => { b.disabled = left > 0; b.textContent = buttons[i][0] + (left > 0 ? ' (' + left + ')' : ''); left--; };
+      tick();
+      const t = setInterval(() => { tick(); if (left < 0) clearInterval(t); }, 1000);
+    });
     const box = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title || 'MMacro' },
       title ? h('h2', { class: 'h', text: title }) : null, text ? h('p', { text }) : null, input, h('div', { class: 'btns' }, btns));
     const back = h('div', { class: 'scrim' }, box);
+    const top = () => [...document.querySelectorAll('.scrim:not(.out)')].at(-1);
     const key = e => {
+      if (top() !== back) return;                 // another box is over this one
       if (e.key === 'Escape') { e.preventDefault(); close(safe); }
       else if (e.key === 'Enter' && input && document.activeElement === input) { e.preventDefault(); close(true); }
     };
@@ -179,7 +196,8 @@ export function modal({ title = '', text = '', buttons = [['OK', true]], safe = 
       if (over) return;
       over = true;
       removeEventListener('keydown', key, true);
-      if (shell) shell.inert = false;
+      back.classList.add('out');
+      if (shell) shell.inert = !!top();
       animate(back, [{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'ease-in' });
       const a = animate(box, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(6px) scale(.98)' }],
         { duration: 140, easing: 'ease-in' });
@@ -200,16 +218,16 @@ export function modal({ title = '', text = '', buttons = [['OK', true]], safe = 
 // Two warnings, two confirms: @everyone on a biome or merchant that comes often.
 export async function sureEveryone(n) {
   const no = ['Cancel', false];
-  return await modal({ title: '@everyone for ' + n + '?', safe: false, buttons: [no, ['Continue', true]],
-    text: n + ' is not rare enough for this. It comes often, so everyone in your Discord server would be pinged again and again.' })
-    && await modal({ title: 'Are you sure?', safe: false, buttons: [no, ['Ping everyone', true]],
-      text: 'Every member of the server gets a ping each time ' + n + ' starts. Many people mute or leave servers that do this.' });
+  return await modal({ title: '@everyone for ' + n + '?', safe: false, buttons: [no, ['Continue', true]], wait: 3,
+    text: n + ' comes often, so everyone in the Discord server would be pinged again and again.' })
+    && await modal({ title: 'Confirm', safe: false, buttons: [no, ['Ping everyone', true]], wait: 3,
+      text: 'Every member of the server gets a ping each time ' + n + ' shows up. Glitch hunt servers often punish people for this.' });
 }
 
 // Turning a biome off: glitch hunts want every biome sent.
 export async function sureOff(n) {
-  return await modal({ title: 'Turn ' + n + ' off?', safe: false, buttons: [['Cancel', false], ['Turn off', true]],
-    text: 'Glitch hunts usually require all biome messages to be sent. Stats still count ' + n + ' either way.' });
+  return await modal({ title: 'Turn ' + n + ' off?', safe: false, buttons: [['Cancel', false], ['Turn off', true]], wait: 3,
+    text: 'Glitch hunt servers usually need every biome sent. ' + n + ' still counts in Stats.' });
 }
 
 // The app's questions (live.dialogs), one at a time; a question the app gave up on closes by itself.
@@ -267,8 +285,9 @@ export function switchEl(key, label, sure) {   // sure(): asked before turning o
   const el = h('input', { class: 'sw', type: 'checkbox', 'aria-label': label });
   const b = bind(key, el, v => { el.checked = !!v; });
   el.addEventListener('change', async () => {
-    if (el.checked && sure && !await sure()) { el.checked = false; return; }
-    commit(b, el.checked);
+    const on = el.checked;             // the page's refresh puts it back while sure() is open
+    if (on && sure && !await sure()) { el.checked = false; return; }
+    commit(b, on);
   });
   return el;
 }
@@ -293,6 +312,23 @@ export function text(key, { width, placeholder, secret = false, mono = false, la
   const b = bind(key, el, v => { el.value = v ?? ''; });
   el.addEventListener('change', () => commit(b, el.value));
   el.addEventListener('keydown', e => e.key === 'Enter' && el.blur());
+  return secret ? saveOnPaste(el) : el;
+}
+
+export function saveOnPaste(el) {                // a webhook link only: anything else waits until you leave the box
+  el.addEventListener('paste', () => setTimeout(() => /\/webhooks\/\d+\/[\w-]+/.test(el.value) && el.dispatchEvent(new Event('change'))));
+  return el;
+}
+
+const STATE = { ok: 'var(--good)', bad: 'var(--bad)' };
+export function hookState() {                    // whether a webhook is still there. _show({state, text})
+  const d = h('span', { class: 'dt' }), t = h('span'), el = h('span', { class: 'hkst', role: 'status', hidden: true }, d, t);
+  el._show = v => {
+    el.hidden = !v?.state;
+    if (el.hidden || t.textContent === v.text) return;
+    d.style.background = STATE[v.state] || 'var(--muted)';
+    t.textContent = v.text;
+  };
   return el;
 }
 
@@ -304,11 +340,11 @@ export function select(key, { label } = {}) {
   return el;
 }
 
-export function chips(key, { label, empty = 'Nothing to pick yet' } = {}) {   // pick any of a setting's choices
+export function chips(key, { label, empty = 'Nothing to pick yet', sure } = {}) {   // pick any of a setting's choices; sure(value, label): asked before adding one
   const el = h('div', { class: 'chips', role: 'group', 'aria-label': label });
   let btns = [], was;
   const b = bind(key, el, v => {
-    const list = S.choices?.[key] || META.settings[key]?.choices || [];     // Choices can change while open
+    const list = META.settings[key]?.choices || [];
     const now = JSON.stringify(list);
     if (now !== was) {
       was = now;
@@ -317,9 +353,9 @@ export function chips(key, { label, empty = 'Nothing to pick yet' } = {}) {   //
     }
     btns.forEach(x => x.setAttribute('aria-pressed', String((v || []).includes(x.dataset.v))));
   });
-  el.addEventListener('click', e => {
+  el.addEventListener('click', async e => {
     const x = e.target.closest('.ch');
-    if (!x) return;
+    if (!x || sure && x.getAttribute('aria-pressed') !== 'true' && !await sure(x.dataset.v, x.textContent)) return;
     const now = new Set(S.settings[key] || []);
     now.has(x.dataset.v) ? now.delete(x.dataset.v) : now.add(x.dataset.v);
     commit(b, btns.map(y => y.dataset.v).filter(v => now.has(v)));
@@ -461,6 +497,7 @@ addEventListener('keydown', e => {
   if (menu && typed && k !== ' ') jump(k);
 }, true);
 
+addEventListener('contextmenu', e => { if (!e.target.closest?.('input, textarea')) e.preventDefault(); });   // menu only in boxes
 addEventListener('scroll', e => { if (menu && !menu.el.contains(e.target)) closeMenu(); }, true);
 addEventListener('resize', closeMenu);
 addEventListener('blur', closeMenu);
@@ -472,6 +509,11 @@ export function card({ title, meta, cls = '' } = {}, ...kids) {
 }
 
 export function sub(...kids) { return h('div', { class: 'sub' }, ...kids); }
+
+export function fold(title, hint, ...kids) {      // a closed section: its cards show once opened
+  return h('details', { class: 'fold' }, h('summary', {}, h('span', { text: title }), h('span', { class: 'hp', text: hint })),
+    h('div', { class: 'fold-in' }, ...kids));
+}
 
 export function row(label, hint, ...controls) {   // sub(...) controls go under the hint, the rest on the right
   const below = controls.filter(c => c?.classList?.contains('sub'));
@@ -506,9 +548,8 @@ function askLink() {             // Background mode needs the private server lin
     const said = h('p', { class: 'hp', 'aria-live': 'polite' });
     const ok = h('button', { class: 'b2 yes', type: 'button', text: 'Next' });
     const d = h('dialog', { class: 'mm-ask', 'aria-label': 'Private server link' },
-      h('h2', { text: 'Your private server link' }),
-      h('p', { text: 'Background mode opens Roblox by itself, so it needs the link to your private server: the one you send ' +
-        'friends to invite them.' }),
+      h('h2', { text: 'Private Server Link' }),
+      h('p', { text: 'Background Mode opens Roblox by itself, so it needs the private server link: the one used to invite friends.' }),
       box, said,
       h('div', { class: 'btns' }, h('button', { class: 'b2', type: 'button', text: 'Cancel', onclick: () => d.close('') }), ok));
     const save = async () => {
@@ -533,18 +574,18 @@ function askPassword(name) {     // Background mode's first Start: the Windows p
     const said = h('p', { class: 'hp', 'aria-live': 'polite' });
     const ok = h('button', { class: 'b2 yes', type: 'button', text: 'Start' });
     const d = h('dialog', { class: 'mm-ask', 'aria-label': 'Password' },
-      h('h2', { text: 'One last thing' }),
-      h('p', { text: `Background mode opens Roblox in its own window with your Windows account (${name}). Type its password ` +
-        'once: your Microsoft account password, not your PIN.' }),
+      h('h2', { text: 'Windows Password' }),
+      h('p', { text: `Background Mode opens Roblox in its own window and needs the password of the Windows account (${name}). Type it ` +
+        'once. Use the Microsoft account password, not the PIN.' }),
       box, said,
-      h('p', { class: 'hp', text: "Don't know it? A parent or whoever set up this PC can help. MMacro checks it with Windows, Windows keeps it " +
+      h('p', { class: 'hp', text: "If the password is unknown, ask a parent or whoever set up this PC. Windows keeps the password " +
         'encrypted on this PC, and it is never sent anywhere.' }),
-      h('p', { class: 'hp', text: 'Rather not? "Sign in myself" keeps no password: each time the Roblox window opens, Windows asks ' +
-        'you to sign in there. Your PIN or face may not be offered there; your password always works.' }),
+      h('p', { class: 'hp', text: 'To not save it, press "Manual sign-in" and type it each time the Roblox window opens. ' +
+        'PIN or face may not work there.' }),
       h('div', { class: 'btns' },
         h('button', { class: 'b2', type: 'button', text: 'Cancel', onclick: () => d.close('') }),
-        h('button', { class: 'b2', type: 'button', text: 'Start without Background mode', onclick: () => d.close('without') }),
-        h('button', { class: 'b2', type: 'button', text: 'Sign in myself', onclick: () => d.close('self') }), ok));
+        h('button', { class: 'b2', type: 'button', text: 'Start without Background Mode', onclick: () => d.close('without') }),
+        h('button', { class: 'b2', type: 'button', text: 'Manual sign-in', onclick: () => d.close('self') }), ok));
     const save = async () => {
       ok.disabled = true; ok.textContent = 'Checking with Windows...'; said.textContent = '';
       try { await api.do('background.password', { which: 'first', text: box.value }); d.close('yes'); }
@@ -582,7 +623,7 @@ export function runButton() {   // Start or Stop with its key. Pulses while runn
         if (how === 'without') await api.set('bg_on', false);
         if (how === 'self') await api.set('bg_self', true);
         if (how) await api.do('start');
-        else toast('Background mode did not start: it needs that password once', 'bad', 6000);
+        else toast('Background Mode did not start. Needs that password once', 'bad', 6000);
       }
     } catch (e) { toast(e.message, 'bad', 5000); }
   });
@@ -629,7 +670,7 @@ function movePill() {
 }
 
 async function show(key) {
-  if (!META.pages.some(p => p.key === key) || key === 'accounts' && !S.settings.multi_on) key = 'dashboard';
+  if (!META.pages.some(p => p.key === key)) key = 'dashboard';
   if (current === key) return;
   current = key;
   if (location.hash !== '#' + key) history.replaceState(null, '', location.search + '#' + key);
@@ -650,7 +691,7 @@ async function show(key) {
       p.mod.render(p.el, p.head);
     } catch (e) {
       console.error(e);
-      p.el.append(card({ title: 'Not here yet' }, h('p', { class: 'empty', text: 'This page is still in the old window. Start MMacro with --tk to use it.' })));
+      p.el.append(card({ title: 'Page Failed to Open' }, h('p', { class: 'empty', text: 'Close MMacro and open it again. If it keeps happening, send a bug report.' })));
     }
   }
   if (current !== key) return;
@@ -687,12 +728,6 @@ async function poll() {
     else {
       got.live = { ...S.live, ...got.live };              // other pages' last data stays until they are shown again
       S = got;
-      const accounts = document.querySelector('.nav a[data-key="accounts"]');
-      if (accounts && accounts.hidden === !!S.settings.multi_on) {
-        accounts.hidden = !S.settings.multi_on;
-        movePill();
-        if (!S.settings.multi_on && current === 'accounts') show('dashboard');
-      }
       document.getElementById('version').textContent = S.live.version || '';
       const notes = S.live.notices || [];
       if (lastNotice === null) lastNotice = notes.length ? notes[notes.length - 1].id : 0;

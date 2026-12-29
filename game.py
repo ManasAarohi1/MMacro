@@ -47,7 +47,7 @@ HISTORY_FILE = os.path.join(APP_DIR, "history.jsonl")
 DEFAULTS = {
     "webhook_url": "",
     "cooldown_seconds": 300,
-    "auto_items": False,
+    "auto_items": True,       # SC and BR
     "anti_afk": True,
     "clicks": {},
     "private_server": "",
@@ -66,7 +66,10 @@ DEFAULTS = {
     "fish_on": False,
     "fish_vip": True,
     "fischl_on": False,
-    "fischl_skip": [],
+    "dailyq_on": False,
+    "bless_on": False,
+    "fischl_skip": ["Oblivion Potion"],
+    "fischl_skip_set": True,  # not in files saved while the list above started empty
     "fischl_points": [],
     "walk_abyssal": False,
     "fish_sell": 0,
@@ -84,11 +87,24 @@ def _kind(value):
 
 
 _loaded = (None, None)   # (file stat, settings as marshal bytes): reread only when the file changes
+_first_read = True
 
 
-def load_settings():
+def fill_never_buy(stored):
+    """Settings from an older version: an empty Never Buy list, also in a profile, gets the default once."""
+    if 'fischl_skip_set' in stored:
+        return
+    profiles = stored.get('profiles')
+    for d in [stored] + (list(profiles.values()) if isinstance(profiles, dict) else []):
+        if isinstance(d, dict) and d.get('fischl_skip') == []:
+            d['fischl_skip'] = list(DEFAULTS['fischl_skip'])
+
+
+def load_settings(tries=None):
     """Settings, with anything unreadable or the wrong type left at its default. Each call gets its own copy."""
-    global _loaded
+    global _loaded, _first_read
+    if tries is None:                       # 3 s for the first read: no good copy to fall back on yet
+        tries, _first_read = 60 if _first_read else 3, False
     try:
         st = os.stat(CONFIG_FILE)
         key = (CONFIG_FILE, st.st_mtime_ns, st.st_size, st.st_ino)     # another MMacro's save is a new file
@@ -101,9 +117,16 @@ def load_settings():
         with open(CONFIG_FILE, encoding="utf-8") as f:
             stored = json.load(f)
         if isinstance(stored, dict):
+            fill_never_buy(stored)
             cfg.update({k: v for k, v in stored.items() if k not in DEFAULTS or _kind(v) == _kind(DEFAULTS[k])})
         _loaded = key, marshal.dumps(cfg)
-    except (OSError, ValueError):
+    except OSError:                         # there but locked (antivirus): not the defaults, a save would keep them
+        if key is not None and tries:
+            time.sleep(0.05)
+            return load_settings(tries - 1)
+        if key is not None and _loaded[1] and _loaded[0][0] == CONFIG_FILE:
+            return marshal.loads(_loaded[1])
+    except ValueError:
         pass
     return cfg
 
@@ -262,7 +285,8 @@ def _stat(path, field):
 def _alts(key):
     """Pids or logs of the alt clients multi-account mode runs: never driven, counted or closed here."""
     m = sys.modules.get('multi_accounts')
-    return {r.get(key) for r in (list(m.RUN.values()) if m else []) if key != 'pid' or _same_client(r)}
+    return {r.get(key) for r in (list(m.RUN.values()) if m else []) if key != 'pid' or _same_client(r)} | \
+        (set(m.OLD_LOGS) if m and key == 'log' else set())
 
 
 def _same_client(run):
@@ -396,10 +420,10 @@ u32 = ctypes.WinDLL('user32', use_last_error=True) if plat.WIN else None
 KEYUP, SCANCODE = 0x0002, 0x0008
 VK = {'w': 0x57, 'a': 0x41, 's': 0x53, 'd': 0x44, 'q': 0x51, 'e': 0x45, 'f': 0x46,
       ' ': 0x20, 'shift': 0xA0, 'ctrl': 0xA2, 'r': 0x52, 'enter': 0x0D, 'esc': 0x1B,
-      '\\': 0xDC, 'oem5': 0xDC, 'o': 0x4F}
+      '\\': 0xDC, 'oem5': 0xDC, 'o': 0x4F, 'i': 0x49}
 ULONG_PTR = ctypes.c_ulonglong if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_ulong
 KEY_SC = {'w': 0x11, 'a': 0x1E, 's': 0x1F, 'd': 0x20, 'q': 0x10, 'e': 0x12, 'f': 0x21, 'r': 0x13,
-          ' ': 0x39, 'shift': 0x2A, 'ctrl': 0x1D, 'enter': 0x1C, 'esc': 0x01, 'o': 0x18}
+          ' ': 0x39, 'shift': 0x2A, 'ctrl': 0x1D, 'enter': 0x1C, 'esc': 0x01, 'o': 0x18, 'i': 0x17}
 
 
 class KI(ctypes.Structure):
@@ -668,17 +692,43 @@ def move_to(x, y, settle=MOVE_DELAY_S):
 
 ROLL_KEEP_OFF = (0.30, 0.62, 0.70, 0.92)    # a rolled aura's Equip and Delete, and the warning they open
 _said_roll = False
-_roll_seen = [-1.0, False]          # when last looked, and whether the buttons showed
+_roll_seen = [-1.0, False, {}]      # when last looked, whether the buttons showed, and the words read then
 
 
 def roll_choice(rgb):
-    """A rolled aura waits with its blue Equip and red Delete buttons (rgb: the band under the aura's name)."""
+    """A rolled aura waits with its blue Equip and red Delete buttons (rgb: the band under the aura's name). Only
+    their halves nearest the middle count: an NPC's blue first choice and red Leave sit further out."""
     a = rgb.astype(np.int16)
     r, g, b = a[..., 0], a[..., 1], a[..., 2]
     blue = (b > 200) & (abs(r - 106) < 45) & (abs(g - 173) < 45)
     red = (r > 200) & (abs(g - 90) < 45) & (abs(b - 93) < 45)
-    half, need = a.shape[1] // 2, 0.003 * a.shape[0] * a.shape[1] / 2
-    return blue[:, :half].sum() > need and red[:, half:].sum() > need
+    w, need = a.shape[1], 0.0015 * a.shape[0] * a.shape[1] / 2
+    return blue[:, int(0.2 * w):w // 2].sum() > need and red[:, w // 2:int(0.8 * w)].sum() > need
+
+
+def _roll_words(*box):
+    """The words in a box of the window, read once per look."""
+    if box not in _roll_seen[2]:
+        import merchant
+        img = Image.fromarray(grab(client_box(box)))
+        _roll_seen[2][box] = ' '.join(merchant.read_lines(np.asarray(img.resize((2 * img.width, 2 * img.height)))))
+        _roll_seen[0] = time.monotonic()            # a slow read mustn't use up the 0.5 s: reel clicks wait on it
+    return _roll_seen[2][box]
+
+
+def _roll_hit(x, y):
+    """Blue and red show: would a click at x, y reach Equip, Delete or their warning? Not on Fish, nor on a choice
+    of a character's talk box (it lies over them, and its own blue choice and red Leave look the same)."""
+    l, t, r, b = client_box((0.0, 0.0, 1.0, 1.0))
+    if y < t + 0.81 * (b - t):
+        warning = _roll_words(0.38, 0.64, 0.62, 0.80)
+        return not warning.strip() or any(fuzzy_has(warning, w) for w in ('sure', 'cancel', 'delete', 'equip'))
+    import points
+    row = _roll_words(0.25, 0.80, 0.75, 0.90)
+    if not (any(fuzzy_same(w, 'leave') for w in row.split()) or points.talk_up()):
+        return True
+    fx = (x - l) / (r - l)                          # both up at once: keep off the two buttons' own words
+    return fuzzy_has(row, 'delete') and min(abs(fx - 0.4), abs(fx - 0.6)) < 0.05
 
 
 def roll_in_way():
@@ -691,10 +741,15 @@ def roll_in_way():
         return False
     now = time.monotonic()
     if now - _roll_seen[0] > 0.5:                   # look at most every 0.5 s, so fast reel clicks aren't slowed
-        _roll_seen[:] = [now, roll_choice(grab(client_box((0.30, 0.80, 0.70, 0.90))))]
+        _roll_seen[:] = [now, roll_choice(grab(client_box((0.30, 0.80, 0.70, 0.90)))), {}]
     if not _roll_seen[1]:
         _said_roll = False
         return False
+    try:
+        if not _roll_hit(x, y):
+            return False
+    except Exception as e:                          # can't tell: keep off
+        print('WARN roll_look_failed error="%s"' % e)
     if not _said_roll:
         _said_roll = True
         print('WARN click_refused reason="a rolled aura waits for Equip or Delete: pick one yourself"')
@@ -867,6 +922,16 @@ def foreground_hwnd():
     return u32.GetForegroundWindow() or 0
 
 
+def front_exe():
+    """The program whose window is in front, for log lines. Never raises."""
+    try:
+        pid = wintypes.DWORD()
+        u32.GetWindowThreadProcessId(foreground_hwnd(), ctypes.byref(pid))
+        return psutil.Process(pid.value).name()
+    except Exception as e:
+        return 'unknown (%s)' % type(e).__name__
+
+
 def roblox_in_front():
     w = roblox_window()
     return bool(w) and foreground_hwnd() == w.hwnd
@@ -884,6 +949,9 @@ def user_idle_s():
     return ((ctypes.windll.kernel32.GetTickCount() - li.dwTime) & 0xFFFFFFFF) / 1000.0
 
 
+FRONT_S = 0.4
+
+
 def force_foreground(hwnd):
     """Bring hwnd to the front. Never use AttachThreadInput: it can freeze both programs."""
     user32 = ctypes.windll.user32
@@ -897,6 +965,9 @@ def force_foreground(hwnd):
     if foreground_hwnd() == hwnd:
         return True
     user32.SwitchToThisWindow(hwnd, True)          # what alt-tab uses
+    end = time.perf_counter() + FRONT_S             # the switch can land a moment after the call
+    while foreground_hwnd() != hwnd and time.perf_counter() < end:
+        time.sleep(0.01)
     return foreground_hwnd() == hwnd
 
 
@@ -1062,6 +1133,11 @@ def _grab_rect(box):
         g.DeleteObject(bmp)
         g.DeleteDC(mem)
         u.ReleaseDC(None, screen)
+
+
+def blacked_out():
+    """The middle of the client is all black (a teleport or respawn)."""
+    return grab(client_box((0.25, 0.25, 0.75, 0.75)))[::4, ::4].max() < 30
 
 
 def grab(box):
@@ -1294,10 +1370,18 @@ PLAY_TOL = 30                        # drift of the other two channels
 PLAY_MIN = 0.8                       # dimmest Play, of full brightness
 LOST = ('Lost connection with reason', 'Client has been disconnected with reason',
         'Disconnection Notification', 'ID_CONNECTION_LOST', 'leaveUGCGameInternal')
+KICKED = re.compile(r'disconnect reason to (?!285\b|273\b)2\d\d\b')  # 278 = idle; not 285 = you left, 273 = signed in elsewhere
+
+
+def lost_line(line):
+    return any(k in line for k in LOST) or bool(KICKED.search(line))
+
+
 JOINED = ('Connection accepted from', 'Replicator created for player')
 GAME_OUTPUT = '[FLog::Creator'
 FROZEN = 'frozen'
 ASKED = 'rejoin asked from Discord'     # closes Roblox and reopens, no wait
+REJOIN_HOLD_S = 180      # alts stay closed this much longer than a join try, over the wait before the next
 REJOIN_GRACE_S = 30.0   # let the game rejoin first
 def tidy_link(text):
     """Cut a pasted link's code where it stops ('...136155Roblox' has a word stuck on)."""
@@ -1336,7 +1420,7 @@ def deeplink(text):
 
 
 def _lost_reason(line):
-    m = re.search(r'reason\s*:?\s*(.+)$', line.strip(), re.I)
+    m = re.search(r'reason(?:\s+to)?\s*:?\s*(.+)$', line.strip(), re.I)
     return (m.group(1) if m else line.strip())[-120:]
 
 
@@ -1370,6 +1454,8 @@ class Watch:
         if newest is None:
             return self.state
         old = False
+        if self.path in _alts('log'):               # taken before it was known to be an alt's
+            self.path = None
         if moved_on(newest, self.path, self.joined):
             if self.path is not None:
                 self.dropped = 'the client started again'
@@ -1408,7 +1494,7 @@ class Watch:
                                     self.aura = aura
                             if GAME_OUTPUT in line:
                                 continue
-                            if any(k in line for k in LOST):
+                            if lost_line(line):
                                 if self.state != 'lost':
                                     self.state, self.why = 'lost', _lost_reason(line)
                                 if not old:
@@ -1440,12 +1526,21 @@ class Watch:
                 return '%s: no new Roblox log lines for %d minutes' % (FROZEN, quiet_s // 60)
             if not self.told_idle:              # some clients never write a log, so this is not a freeze
                 self.told_idle = True
-                print('WARN roblox_log_not_written file="%s" last_write_s=%d action=not_frozen'
-                      % (os.path.basename(self.path), _log_age(self.path)))
+                print('WARN roblox_log_not_written file="%s" last_write_s=%d action=not_frozen client=%s'
+                      % (os.path.basename(self.path), _log_age(self.path), client_logs()))
         return None
 
 
 _told_log = [None]
+
+
+def client_logs():
+    """The game window's exe and the logs it has open, for the bug report (where its log really is)."""
+    try:
+        p = psutil.Process(roblox_window().pid)
+        return '"%s" open_logs=%s' % (p.exe(), [f.path for f in p.open_files() if f.path.lower().endswith('.log')])
+    except Exception as e:
+        return 'unknown (%s)' % type(e).__name__
 
 
 def _log_age(path):
@@ -1617,12 +1712,22 @@ def press_play(watch, stop=lambda: False, say=lambda m: None, timeout=90.0, play
     return in_game(watch)
 
 
+def studio_helper(p):
+    """A crash reporter that sits next to Roblox Studio (it belongs to Studio, not the game)."""
+    try:
+        return (p.info['name'] or '').lower() == 'robloxcrashhandler.exe' and os.path.exists(
+            os.path.join(os.path.dirname(p.exe()), 'RobloxStudioBeta.exe'))
+    except psutil.Error:
+        return False
+
+
 def roblox_processes():
-    """Roblox client processes in this session, by exact exe name."""
+    """Roblox client processes in this session, by exact exe name (Studio's crash reporter left alone)."""
     out, alts = [], _alts('pid')
     for p in psutil.process_iter(['name']):
         try:
-            if (p.info['name'] or '').lower() in CLIENT_EXES and p.pid != os.getpid() and p.pid not in alts and mine(p.pid):
+            if ((p.info['name'] or '').lower() in CLIENT_EXES and p.pid != os.getpid() and p.pid not in alts
+                    and mine(p.pid) and not studio_helper(p)):
                 out.append(p)
         except psutil.Error:
             continue
@@ -1671,10 +1776,12 @@ def roblox_elevated():
 
 def close_roblox(wait=15.0):
     """Kill Roblox clients until the game window is gone (the tray icon can respawn). True once it is."""
+    global _window
     end = time.monotonic() + wait
     while True:
         left = roblox_processes()
         if not left:
+            _window = (0.0, None)          # the cached window is gone: the next look is a real one
             return True
         for p in left:
             try:
@@ -1682,6 +1789,7 @@ def close_roblox(wait=15.0):
             except psutil.Error:
                 pass
         time.sleep(0.5)
+        _window = (0.0, None)
         if not roblox_running():
             return True
         if time.monotonic() >= end:
@@ -1850,11 +1958,16 @@ def rejoin(link, say=lambda m: None, stop=lambda: False, log_dir=None, browser=F
     if stop():
         return False
     tabs = browser_windows() if browser and target.startswith('http') else None
+    alts = None if target.startswith('http') else sys.modules.get('multi_accounts')     # a browser signs the main in itself
+    if alts:
+        alts.open_main(stop, join_s + REJOIN_HOLD_S)
+        if stop():
+            return False
     say('rejoin_start browser=%s join_wait_s=%d' % ('true' if target.startswith('http') else 'false', join_s))
     open_link(target, say)
     tab = [opened_tab(tabs) if tabs is not None else None]
     try:
-        return _join(watch, stop, say, tab, join_s)
+        return _join(watch, stop, say, tab, join_s) and (not alts or alts.main_in())
     finally:
         close_opened_tab(tab[0], say)       # even if it never joined
 
@@ -1971,8 +2084,8 @@ def _type_keys(term, clear=True):
     if clear:
         wipe(CLEAR_TAPS)
     for ch in term:
-        type_char(ch)
-        paced(STEP_DELAY)
+        type_char(ch, 0.06)                     # a slow game loses letters typed faster
+        paced(2 * STEP_DELAY)
 
 
 k32 = ctypes.WinDLL('kernel32', use_last_error=True) if plat.WIN else None
@@ -2263,10 +2376,14 @@ def item_pass(say=print, terms=(BR, SC), held=lambda: None):
         used = None
     if INTERRUPT and INTERRUPT():
         return used                             # left open for merchant or pop
+    leave_inventory()
+    return used
+
+
+def leave_inventory():
     if not stopped() and (window_seen() or not sees_windows()):
         press_point('inventory', settle=0.6)
     close_inventory()
-    return used
 
 
 def raw_points():
@@ -2850,6 +2967,8 @@ def slot_name(slot):
         return ''
     import merchant
     crop = rgb[max(0, y - int(0.25 * pitch)):y + int(0.2 * pitch), max(0, x - int(0.45 * pitch)):x + int(0.45 * pitch)]
+    if pitch < 100:                                 # small print misreads at its own size
+        crop = np.asarray(Image.fromarray(crop).resize((2 * crop.shape[1], 2 * crop.shape[0]), Image.LANCZOS))
     return ' '.join(merchant.read_lines(crop))     # name only: the xN count sits lower
 
 

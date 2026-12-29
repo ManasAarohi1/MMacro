@@ -1,5 +1,5 @@
 // Discord and server settings. Secrets load only when Show is pressed.
-import { h, card, row, button, swap, enter, toast, api, text, toggle, number, S, sureEveryone, sureOff } from '../app.js';
+import { h, card, row, button, swap, enter, toast, api, text, toggle, number, S, sureEveryone, sureOff, hookState, saveOnPaste } from '../app.js';
 
 const COLOUR = { sending: 'var(--muted)', ok: 'var(--good)', bad: 'var(--bad)', wait: 'var(--muted)', off: 'var(--muted)' };
 let el = {};
@@ -39,15 +39,13 @@ function secret(key, id, placeholder, set, hide) {
   return { input, eye, save };
 }
 
-const PICKS = [['', 'Auto'], ['off', 'Off'], ['post', 'Post'], ['everyone', '@everyone'], ['ids', 'Ids']];
+const PICKS = [['', 'Default'], ['off', 'Off'], ['post', 'Message'], ['everyone', '@everyone'], ['ids', 'Pick who']];
 const cap = s => s[0].toUpperCase() + s.slice(1);
-const nice = b => cap(b.toLowerCase());
-const SHOWN = { Boss: 'Sinister S.' };
 
 function pingRow(key, b, label, now, rare) {
   const kind = ['', 'off', 'post', 'everyone'].includes(now) ? now : 'ids';
-  const ids = h('input', { class: 'in', spellcheck: 'false', autocomplete: 'off', 'aria-label': label + ' ping ids',
-    placeholder: 'User ids, & before a role id', style: 'width:200px;text-align:left', hidden: kind !== 'ids' });
+  const ids = h('input', { class: 'in', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Discord Ping for ' + label,
+    placeholder: 'User ID, or & and a role ID', style: 'width:200px;text-align:left', hidden: kind !== 'ids' });
   if (kind === 'ids') ids.value = now;
   const save = async v => {
     const all = { ...(S.settings[key] || {}) };
@@ -57,7 +55,7 @@ function pingRow(key, b, label, now, rare) {
   const box = h('div', { class: 'chips', role: 'group', 'aria-label': label + ' ping' });
   const picks = PICKS.filter(([v]) => !(rare && v === 'off'));    // rare biomes are never off
   const btns = picks.map(([v, l]) => h('button', { class: 'ch', type: 'button', 'aria-pressed': String(v === kind),
-    text: v ? l : 'Auto (' + (rare ? '@everyone' : 'post') + ')',
+    text: v ? l : 'Default (' + (rare ? '@everyone' : 'message') + ')',
     onclick: async () => {
       if (v === 'everyone' && !rare && now !== 'everyone' && !await sureEveryone(label)) return;
       if (v === 'off' && key === 'biome_pings' && now !== 'off' && !await sureOff(label)) return;
@@ -78,8 +76,8 @@ function pings(s) {                 // rebuilt when the names or the saved picks
   if (!biomes || !merchants || key === el.pingKey || el.pingCard.contains(document.activeElement)) return;
   el.pingKey = key;
   const bs = s.settings.biome_pings || {}, ms = s.settings.merchant_pings || {}, rare = new Set(s.live.ping_everyone || []);
-  el.pings.replaceChildren(...biomes.map(b => pingRow('biome_pings', b, nice(b), bs[b] || '', rare.has(b.replace(/ /g, '')))));
-  el.merchantPings.replaceChildren(...merchants.map(n => pingRow('merchant_pings', n, SHOWN[n] || n, ms[n] || '', false)));
+  el.pings.replaceChildren(...biomes.map(([b, name]) => pingRow('biome_pings', b, name, bs[b] || '', rare.has(b.replace(/ /g, '')))));
+  el.merchantPings.replaceChildren(...merchants.map(n => pingRow('merchant_pings', n, n, ms[n] || '', false)));
 }
 
 export default {
@@ -92,56 +90,61 @@ export default {
       el.want = await api.do('hook_test');
     });
 
+    saveOnPaste(hook.input);
+    el.live = hookState();
     el.dot = h('span', { class: 'dt' });
     el.msg = h('span');
     el.st = h('div', { class: 'dc-st', role: 'status', hidden: true }, el.dot, el.msg);
 
-    root.append(card({ title: 'Where pings go', cls: 'dc-cd' },
-      h('p', { class: 'hp dc-sub', text: 'Biomes you picked, merchants and Eden are sent here, with a link to your server' }),
-      field('dc-hook', 'Discord webhook', hook.input, 'Gets biome and Eden pings', hook.eye, test),
+    root.append(card({ title: 'Links', cls: 'dc-cd' },
+      h('p', { class: 'hp dc-sub', text: 'Saved as you type' }),
+      field('dc-hook', 'Discord Webhook', hook.input, 'Sends biomes, merchants and Eden to this channel, with your server link. In Discord: channel settings, Integrations, Webhooks', hook.eye, test),
+      el.live,
       el.st,
-      field('dc-server', 'Private server link', link, 'Used for reconnects and biome pings'),
-      toggle('fish_vip', 'VIP', "Only if you own the VIP pass (it walks faster). VIP+ alone doesn't count"),
-      toggle('vip_plus', 'VIP+', 'Turn on if you own VIP+ (Auto Fischl buys its cards)'),
-      toggle('walk_abyssal', 'Abyssal for walks', 'Wears Abyssal Hunter for the walks to Stella, Lime and Jake, then takes it off (VIP only)')));
+      field('dc-server', 'Private Server Link', link, 'Used to rejoin after a disconnect. Sent with every biome')));
+    root.append(card({ title: 'Game Passes and Walking', cls: 'dc-cd' },
+      toggle('fish_vip', 'VIP', 'For the VIP game pass: faster walks. Keep off without it. VIP+ alone does not count'),
+      toggle('vip_plus', 'VIP+', 'Only with VIP+ owned. Auto Fischl Shop also buys its cards'),
+      toggle('walk_abyssal', 'Abyssal Hunter Walks', 'Worn for walks to Stella, Lime, Jake and the obby. All but the obby need VIP')));
 
     el.pings = h('div');
     el.merchantPings = h('div');
     root.append(el.pingCard = card({ title: 'Pings', cls: 'dc-cd' },
-      h('p', { class: 'hp dc-sub', text: 'Who gets pinged when a biome starts or a merchant comes. Biomes: Auto pings @everyone for Glitched, '
-        + 'Dreamspace and Cyberspace and posts the rest without a ping. Off sends nothing' }),
+      h('p', { class: 'hp dc-sub', text: 'When a biome starts or a merchant arrives. Message: sends without a ping. Off: sends nothing. '
+        + 'Default pings @everyone only for Glitched, Dreamspace and Cyberspace' }),
       el.pings,
-      h('p', { class: 'hp dc-sub', text: 'Merchants: Auto posts without a ping' }),
+      h('p', { class: 'hp dc-sub', text: 'Merchants' }),
       el.merchantPings,
-      h('p', { class: 'hp dc-hp', text: 'Ids: Discord user ids, commas between. Put & in front of a role id, like &123456789012345678. '
-        + 'Turn on Developer Mode in Discord, then right-click a user or role, Copy ID' })));
+      h('p', { class: 'hp dc-hp', text: 'Pick who: type Discord user IDs, separated by commas. For a role, put & in front, like &123456789012345678. '
+        + 'To get an ID: turn on Developer Mode in Discord, right-click the user or role, Copy ID' })));
 
     root.append(card({ title: 'Summary', cls: 'dc-cd' },
-      h('p', { class: 'hp dc-sub', text: 'Run time, biome, fish and biomes seen, sent every few minutes while running' }),
-      toggle('summary_on', 'Send a summary every', 'Minutes', number('summary_min', { width: 64, label: 'Summary minutes' })),
-      toggle('summary_hook', 'To the webhook', 'The webhook above'),
-      toggle('summary_bot', 'To the remote bot', 'Your DMs or the channel set with /alerts')));
+      h('p', { class: 'hp dc-sub', text: 'Discord message with run time, biome, fish and biomes seen' }),
+      toggle('summary_on', 'Summary Messages', 'Minutes between messages, while MMacro runs', number('summary_min', { width: 64, label: 'Summary minutes' })),
+      toggle('summary_hook', 'Send to Webhook', 'Uses the webhook at the top of this page'),
+      toggle('summary_bot', 'Send to Discord Bot', 'To your DMs, or the channel set with /alerts')));
 
     const token = secret('bot_token', 'dc-bot', 'Bot token from the Discord Developer Portal', 'bot_token_set', true);
     el.botDot = h('span', { class: 'dt' });
     el.botMsg = h('span');
     el.botSt = h('div', { class: 'dc-st', role: 'status' }, el.botDot, el.botMsg);
-    root.append(card({ title: 'Remote bot', cls: 'dc-cd' },
-      h('p', { class: 'hp dc-sub', text: 'Start, stop, screenshots, stats, settings and alerts from Discord. Type /help to the bot.' }),
-      toggle('bot_on', 'Remote bot on', 'Runs while MMacro is open'),
+    root.append(card({ title: 'Discord Bot', cls: 'dc-cd' },
+      h('p', { class: 'hp dc-sub', text: 'Start, stop, screenshots, stats and settings from Discord. Type /help for every command' }),
+      toggle('bot_on', 'Discord Bot', 'Works while MMacro is open'),
       el.botSt,
-      field('dc-bot', 'Bot token', token.input, 'Developer Portal, your app, Bot, Reset Token. Keep it secret', token.eye),
-      field('dc-owner', 'Discord user ids', text('bot_owner', { placeholder: 'Blank = the bot\'s owner. Commas between ids' }),
-        'Only these accounts can use the bot. Alerts go to the first one'),
-      toggle('bot_stuck', 'Stuck alert', 'A ping with a picture and a Rejoin button when Roblox has not changed for this many minutes',
+      field('dc-bot', 'Bot Token', token.input, 'In the Discord Developer Portal: your app, Bot, Reset Token. Never share it', token.eye),
+      field('dc-owner', 'Allowed Users', text('bot_owner', { placeholder: 'Discord user IDs, with commas between them' }),
+        'Empty: only the bot\'s owner. Alerts go to the first ID'),
+      toggle('bot_stuck', 'Frozen Alert', 'Pings with a picture and a Rejoin button when Roblox looks frozen for this many minutes',
         number('bot_stuck_min', { width: 64, label: 'Stuck minutes' })),
-      h('p', { class: 'hp dc-hp', text: 'To add it: Developer Portal, your app, Installation. User Install works anywhere, no server needed. '
-        + 'For a server, tick Guild Install, add the scopes applications.commands and bot, then open the Install Link '
-        + '(you need Manage Server there). Leave Requires OAuth2 Code Grant off on the Bot tab.' })));
+      h('p', { class: 'hp dc-hp', text: 'To add the bot: open your app in the Developer Portal, then Installation. User Install: use it anywhere. '
+        + 'For a server: tick Guild Install, add the scopes applications.commands and bot, then open the Install Link '
+        + '(needs the Manage Server permission). Leave "Requires OAuth2 Code Grant" off on the Bot tab.' })));
   },
 
   tick(s) {
     pings(s);
+    el.live._show(s.live.hook_state);
     const b = s.live.bot;
     if (b) {
       el.botDot.style.background = COLOUR[b.state] || 'var(--muted)';

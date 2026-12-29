@@ -17,17 +17,24 @@ import multi_scope
 
 MODES = ('off', 'post', 'ping')
 RARE = ('GLITCHED', 'DREAMSPACE', 'CYBERSPACE')        # @everyone unless the user picks otherwise, never off
-SINISTER = ('Boss', 'Sinister P.')
+OTHER = ('multi_hook_merchant', 'multi_hook_players', 'multi_hook_report')    # single links, next to the list
 MAX_WAIT_S = 60.0           # longer rate-limit wait: the post is dropped
 PLAYER_BATCH_S = 60.0       # player joins in one server go out as one post
 REPORT_S = 3600.0
 URL = re.compile(r'https://\S{3,400}')
 ROLE = re.compile(r'\d{5,25}')
+DISCORD = re.compile(r'https://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/', re.I)
+HOOK = re.compile(DISCORD.pattern + r'api/(?:v\d+/)?webhooks/(\d+)/([\w-]+)/?(?:[?#].*)?$', re.I | re.A)
+GONE = (10015, 50027, 50035)        # Discord's answers: unknown webhook, wrong token, not an id
+STATES = {'': '', 'checking': 'Checking…', 'ok': 'Working', 'bad': 'Not working. Deleted, or the link is '
+                                                                  'wrong',
+          'unknown': 'Could not check right now', 'other': 'Could not check. Not a Discord link'}
 HEX = re.compile(r'#[0-9a-fA-F]{6}')
 
 _lock = threading.Lock()
 _q = {}                     # url -> posts waiting; present while its sender thread runs
 _until = {}                 # url -> monotonic time it may send again ('' = every webhook)
+_health = {}                # url -> [state, monotonic time of the last check]
 _players = {}               # server -> names waiting to be posted
 STATS = {'sent': 0, 'failed': 0, 'limited': 0}
 _open = urllib.request.urlopen
@@ -128,7 +135,7 @@ def _deliver(url, payload, files, on_error, on_ok, queued):
             wait = max(_until.get(url, 0.0), _until.get('', 0.0)) - _now()
         if wait > 0:
             if _now() + wait - queued > MAX_WAIT_S:
-                return fail('rate limited for too long')
+                return fail('Discord asked MMacro to slow down')
             _sleep(wait)
         try:
             r = _open(urllib.request.Request(url, data=body, headers={'Content-Type': kind,
@@ -154,6 +161,47 @@ def _deliver(url, payload, files, on_error, on_ok, queued):
                 return fail(type(e).__name__)
         tries += 1
         _sleep(2.0 * tries)
+
+
+# ---------------------------------------------------------------- is it still there
+def check(url):
+    """ok, bad, unknown or other. Reads the webhook's details from Discord, so nothing is posted."""
+    hook = HOOK.match(url)
+    if not hook:
+        return 'bad' if DISCORD.match(url) or not URL.fullmatch(url) else 'other'
+    try:
+        with _open(urllib.request.Request('https://discord.com/api/webhooks/%s/%s' % hook.groups(),
+                                          headers={'User-Agent': 'SolsBiomeLogger/1.0'}), timeout=10) as r:
+            return 'ok' if json.loads(r.read()).get('id') == hook[1] else 'unknown'
+    except urllib.error.HTTPError as e:
+        try:
+            return 'bad' if json.loads(e.read()).get('code') in GONE else 'unknown'
+        except Exception:
+            return 'unknown'
+    except Exception:                               # offline or an odd answer. Never log it: it can hold the link
+        return 'unknown'
+
+
+def health(url, every=60):
+    """{state, text} at once. The check runs on a thread, again after `every` seconds."""
+    url = clean(url)
+    if not url:
+        return {'state': '', 'text': ''}
+    with _lock:
+        got = _health.setdefault(url, ['checking', -1e9])
+        due = _now() - got[1] >= (60 if got[0] == 'unknown' else every)
+        if due:
+            got[1] = _now()
+        state = got[0]
+
+    def run():
+        got[0] = check(url)
+    if due:
+        try:
+            threading.Thread(target=run, daemon=True).start()
+        except RuntimeError:                        # no thread to spare: the next check tries again
+            got[0] = state = 'unknown'
+    return {'state': state, 'text': STATES[state]}
 
 
 # ---------------------------------------------------------------- posts
@@ -234,13 +282,11 @@ def _event(app, kind, name, server, data):
         return
     fields = [('Private server', m.server_field(link), True), ('Accounts', ', '.join(who) or name, True)]
     if kind == 'merchant':
-        url = clean(cfg.get('multi_hook_sinister' if data in SINISTER else 'multi_hook_merchant'))
+        url = clean(cfg.get('multi_hook_merchant'))
         ping = m.merchant_ping(data)
         if url and ping is not None:
-            title = {'Boss': 'Sinister S. has spawned', 'Sinister P.': 'Sinister P. has spawned'}.get(
-                data, 'Merchant Arrived - %s' % data)
-            _post(app, url, title, 'Found <t:%d:R>' % m.utc_now(), m.MERCHANT_COLOURS.get(data, m.EMBED_GOLD),
-                  'Merchant', fields, ping)
+            _post(app, url, 'Merchant Arrived - %s' % data, 'Found <t:%d:R>' % m.utc_now(),
+                  m.MERCHANT_COLOURS.get(data, m.EMBED_GOLD), 'Merchant', fields, ping)
         return
     if m.MAIN_NAME in who and getattr(m.questboard, 'IN_PUBLIC', False):
         return
@@ -279,7 +325,7 @@ def report(app, now=None):
     servers = len(multi_scope.servers())
     got = multi_scope.found(3600, now)
     b, mer = sum(got['biome'].values()), sum(got['merchant'].values())
-    return ('Accounts report: %d alt%s, %d running, in %d server%s. Last hour: %d biome%s, %d merchant%s.'
+    return ('Alts report: %d alt%s, %d open, in %d server%s. Last hour: %d biome%s, %d merchant%s.'
             % (len(alts), '' if len(alts) == 1 else 's', running, servers, '' if servers == 1 else 's',
                b, '' if b == 1 else 's', mer, '' if mer == 1 else 's'))
 
@@ -307,14 +353,14 @@ def jobs(app, halt, say):
 # ---------------------------------------------------------------- setting checks
 def check_hooks(v):
     if not isinstance(v, list) or len(v) > 25:
-        raise ValueError('needs a list of up to 25 webhooks')
+        raise ValueError('At most 25 webhooks')
     for h in v:
         if not isinstance(h, dict) or set(h) - {'name', 'url', 'accounts', 'modes', 'roles', 'off'}:
             raise ValueError('a webhook has unknown parts')
         if not isinstance(h.get('url'), str) or not URL.fullmatch(clean(h['url'])):
-            raise ValueError('each webhook needs its https:// link')
+            raise ValueError('each webhook needs a link that starts with https://')
         if not isinstance(h.get('name', ''), str) or len(h.get('name', '')) > 40:
-            raise ValueError('names are up to 40 characters')
+            raise ValueError('names can be 40 characters at most')
         if not isinstance(h.get('off', False), bool):
             raise ValueError('off is true or false')
         acc = h.get('accounts', [])
@@ -324,24 +370,24 @@ def check_hooks(v):
         if not isinstance(modes, dict) or not all(isinstance(k, str) and x in MODES for k, x in modes.items()):
             raise ValueError('biome modes are off, post or ping')
         if any(x == 'off' and k.replace(' ', '') in RARE for k, x in modes.items()):
-            raise ValueError('Glitched, Dreamspace and Cyberspace can\'t be turned off')
+            raise ValueError("Glitched, Dreamspace and Cyberspace can't be turned off")
         if not isinstance(roles, dict) or not all(isinstance(k, str) and isinstance(x, str) and ROLE.fullmatch(x)
                                                   for k, x in roles.items()):
-            raise ValueError('a role ping needs the role id (numbers)')
+            raise ValueError('to ping a role, type its role ID (only numbers)')
 
 
 def check_biomes(v):
     if not isinstance(v, dict) or len(v) > 100:
-        raise ValueError('needs up to 100 biomes')
+        raise ValueError('At most 100 biomes')
     for k, b in v.items():
         if not k.strip() or len(k) > 40 or k != k.upper().strip():
-            raise ValueError('biome names are capitals, up to 40 characters')
+            raise ValueError('biome names must be in capitals, 40 characters at most')
         if not isinstance(b, dict) or set(b) - {'colour', 'thumb', 'timer'}:
             raise ValueError('a biome has unknown parts')
         if b.get('colour') and not (isinstance(b['colour'], str) and HEX.fullmatch(b['colour'])):
-            raise ValueError('colour looks like #ff6a00')
+            raise ValueError('the colour must look like #ff6a00')
         if b.get('thumb') and not (isinstance(b['thumb'], str) and URL.fullmatch(b['thumb'])):
-            raise ValueError('the picture needs an https:// link')
+            raise ValueError('the picture needs a link that starts with https://')
         t = b.get('timer', 0)
         if isinstance(t, bool) or not isinstance(t, int) or not 0 <= t <= 86400:
-            raise ValueError('timer is seconds, up to a day')
+            raise ValueError('a biome can last one day at most')

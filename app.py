@@ -1,5 +1,6 @@
 import calendar
 import collections
+import contextlib
 import ctypes
 import email.utils
 import faulthandler
@@ -26,6 +27,7 @@ import urllib.request
 import uuid
 import webbrowser
 import plat
+import warn
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -103,6 +105,7 @@ try:
     import fischl  # noqa: E402
     import memmatch  # noqa: E402
     import questboard  # noqa: E402
+    import dailyquests  # noqa: E402
     import grail  # noqa: E402
     import chalice  # noqa: E402
     import merchant_cache  # noqa: E402
@@ -130,9 +133,9 @@ except Exception as e:          # numpy's DLLs raise OSError, not ImportError
             f.write('%s\n\nexe: %s\n' % (e, sys.executable))
     except OSError:
         pass
-    plat.message('MMacro', 'The macro could not load one of its own files.\n\n%s\n\n'
+    plat.message('MMacro', 'MMacro could not load one of its own files.\n\n%s\n\n'
                                      'Most often an antivirus removed it, or the PC is out of memory:\n'
-                                     '  - add the macro to your antivirus exclusions and download it again\n'
+                                     '  - add MMacro to antivirus exclusions and download it again\n'
                                      '  - close other programs, then open it again\n%s\n'
                                      'Send this message to Manas if it keeps happening.'
                                      % (why, '  - on Windows N or KN, install the Media Feature Pack (Settings > Apps '
@@ -146,16 +149,16 @@ UI, UIB, UID, MONO = 'Segoe UI', 'Segoe UI Semibold', 'Segoe UI', 'Consolas'   #
 SMALL_BUTTON = dict(bg=RAISED, fg=TEXT, activebackground='#2a2a2d', activeforeground=TEXT, relief='flat',
                     font=(UIB, 9), pady=4, cursor='hand2', borderwidth=0,
                     highlightthickness=1, highlightbackground=EDGE)
-PAGES = (('dashboard', 'Dashboard', 'What it is doing now'),
-         ('macro', 'Macro and core', 'What keeps a run going overnight'),
-         ('accounts', 'Accounts', 'Alts that run next to your main account'),
-         ('fishing', 'Auto fishing', "Walks to the ocean, fishes and sells at Flarg's shop"),
-         ('items', 'Items and potions', 'Used from your inventory while the run goes on'),
-         ('merchant', 'Merchants and Eden', "Fishing and the Eden detector can't run at the same time"),
-         ('biomes', 'Stats', 'Your runs, and every biome seen while MMacro ran'),
-         ('credits', 'Activity and credits', 'Who made MMacro'),
-         ('report', 'Report a bug', 'What went wrong, sent with your logs'),
-         ('discord', 'Discord and server', 'Saved as you type'))
+PAGES = (('dashboard', 'Dashboard', 'What MMacro is doing now'),
+         ('macro', 'General', 'Keeps MMacro running for hours'),
+         ('accounts', 'Accounts', 'Play other accounts beside the main one'),
+         ('fishing', 'Auto Fishing', "Walks to the ocean, catches fish, sells at Captain Flarg's shop"),
+         ('items', 'Items and Potions', 'Biome items, potions, crafting and quests'),
+         ('merchant', 'Merchants and Eden', "Auto Fishing and Eden Detector can't run together"),
+         ('biomes', 'Stats', 'What MMacro did, and every biome seen'),
+         ('credits', 'Credits', 'Who made MMacro'),
+         ('report', 'Report a Bug', 'Logs are sent with the report'),
+         ('discord', 'Discord and Server', 'Webhook, private server link, pings and Discord bot'))
 
 
 def pick_fonts(root):
@@ -176,15 +179,15 @@ def hexcolour(n):
 
 TITLE = 'MMacro'
 MAIN_NAME = 'Main account'              # the main's log in the server list
-VERSION = '1.5.2'
+VERSION = '1.6.0'
 RELEASE_PAGE = 'https://github.com/ManasAarohi1/MMacro/releases/latest'
 RELEASES = os.environ.get('MMACRO_UPDATE_URL') or 'https://api.github.com/repos/ManasAarohi1/MMacro/releases/latest'
 INVITE = 'https://discord.gg/oppression'
 ITEM_EVERY_S = {game.SC: 20 * 60, game.BR: 35 * 60}
 ITEM_RETRY_S = 5 * 60
 ITEM_SPARE_S = 15                       # lands just after the cooldown
-BR_CHECK_S = 20                         # an SC or BR that worked starts a biome by then
-BR_AGAIN_S = (60, 120, 240, 240, 240, 240)   # else (on cooldown, or after a BR or Selector) again after
+BR_CHECK_S = 20                         # a BR that worked starts a biome by then
+BR_AGAIN_S = 60                         # else (a little early) one more go after this
 SELECTOR_ITEMS_S = 20 * 60 + 30         # SC and BR do nothing for this long after the Biome Selector
 SELECTOR_RETRY_S = 5 * 60               # after an unstable biome
 POP_BIOMES = ('GLITCHED', 'DREAMSPACE', 'CYBERSPACE')
@@ -199,6 +202,20 @@ MEMORY_RETRY_S = 15 * 60                # doubles up to 2 h
 QUEST_EVERY_S = 60 * 60                 # a new paper an hour, while a slot is free
 QUEST_RETRY_S = 15 * 60
 QUEST_LOOK_S = 30                       # how often the Quests dot is looked for
+DAILYQ_EVERY_S = 2 * 60 * 60            # Daily Quests looked at this often, sooner when its dot shows
+DAILYQ_RETRY_S = 15 * 60
+DAILYQ_WAIT_S = 5 * 60                  # potions to pick up: looked at again after this
+DAILYQ_SOON_S = 90                      # back to claim after doing one
+DAILYQ_TRIES = 3                        # goes at one quest a day
+DAILYQ_WAITS = 12                       # quick looks a day at potions being picked up, then only the normal ones
+DAILYQ_OBBY_S = 150                     # the blessing takes about 2 minutes to come back
+DAILYQ_OBBY_RUNS = 12                   # obby runs a day (one a visit)
+DAILYQ_NEW_S = 5 * 60                   # new quests for everyone at midnight UTC: the rejoin waits 5 min past it
+DAILYQ_REJOIN = 'new daily quests'
+OBBY_TRIES = 3                          # walks a run, until the blessing is taken
+OBBY_REST_S = 80                        # after a run, so the next one gets to the top once the blessing is back
+BLESS_RETRY_S = 5 * 60                  # Auto obby blessing: a run that didn't happen is tried again after this
+STUCK_REJOIN_S = 60 * 60                # without fishing, a Collection that never opens restarts Roblox this often at most
 QUEST_SOON_S = 120                      # back to the board after a delivery or a hunt
 WALKS = {'quest', 'memory', 'chalice', 'craft', 'fischl'}     # between_fish tags that walk (the others are menu work)
 STILL_PUBLIC = 'still in a public server'   # rejoins the private link even with Auto reconnect off
@@ -207,10 +224,10 @@ CHALICE_TRIPS = 2                       # Grail trips per biome that don't get a
 CHALICE_RETRY_S = 60
 CHALICE_SHORT = {'WINDY', 'SNOWY', 'RAINY'}     # 2-minute biomes: a trip that leaves after CHALICE_LATE_S never makes it
 CHALICE_LATE_S = 40
-QUEST_HINTS = {'fishing': 'Only finish with Auto Fish on',
-               'delivery': 'Walks over and hands the item in; dismissed if you don\'t have it',
-               'resonance': 'Walks to the Grail and offers the item once its biome comes',
-               'player': 'Joins a public server and spams the aura below until it\'s done (30 min max)'}
+QUEST_HINTS = {'fishing': 'Only finish with Auto Fishing on',
+               'delivery': 'Walks over to hand in the item. Dismissed if not owned',
+               'resonance': 'Walks to the Grail when its biome starts. Gives the item',
+               'player': 'Joins a public server. Fights with the aura below until done, 30 minutes at most'}
 SPEED_NORMAL = 1.2                      # slider 1.0x is this speed
 PACES = {'normal': round(1 / SPEED_NORMAL, 3), 'potato': 2.0, 'fast': 0.6}      # old names still work
 
@@ -245,13 +262,14 @@ CLOSED_WAIT_S = 10                      # Roblox closed with the game: maybe by 
 OUT_S = 180                             # Roblox up, not in game = disconnect
 PLAY_EVERY_S = 20
 STALL_S = 600                           # loop stuck this long = restart the run
+STALE_LOG_S = 600                       # a drop logged this long ago is not the Roblox open now
 SLEPT_S = 60                            # clock jumped this far = PC slept
 WATCH_EVERY = 0.5
 CRASH_WAITS = (30, 60, 120, 300)        # last one repeats
 LOOK_EVERY_S = 1.5                      # also how often Eden is looked for
 AFK_EVERY_S = 300                       # Roblox kicks after 20 idle min
 # with all of these off only Anti-AFK touches Roblox: no Play, daily, stray-window, points or window-size clicks
-IDLE_OFF = ('fish_on', 'eden_on', 'quest_on', 'craft_on', 'craft_hp', 'memory_on', 'fischl_on', 'chalice_on', 'selector_on', 'pop_on',
+IDLE_OFF = ('fish_on', 'eden_on', 'quest_on', 'craft_on', 'craft_hp', 'memory_on', 'fischl_on', 'dailyq_on', 'bless_on', 'chalice_on', 'selector_on', 'pop_on',
             'equip_on', 'auto_items', 'merchant_on', 'collect_on', 'auto_reconnect')
 AFK_QUIET_S = 1.5                       # jump in a pause this long in your typing,
 AFK_WAIT_S = 120                        # or after this long anyway
@@ -282,14 +300,9 @@ MEMORY_EVERY_TRIM_S = 60
 OCR_IDLE_S = 60                         # OCR models freed when idle
 MERCHANT_REPEAT_S = 600
 REOPEN_WHY = 'a merchant was loaded past the block'
-LOG_IDLE_TOAST = ("MMacro can't read Roblox's log, so biomes and merchants are not seen. Restart Roblox; "
-                  'if it keeps happening, send a bug report.')
-MERCHANT_REOPEN_TOAST = ('MMacro closed Roblox on purpose: a merchant loaded before merchant detection was ready. '
-                        'It rejoins by itself in about 30 s: keep MMacro running.')
+LOG_IDLE_TOAST = ("MMacro can't see biomes or merchants: Roblox stopped writing its log file. Restart Roblox. If it keeps happening, send a bug report")
+MERCHANT_REOPEN_TOAST = ('MMacro closed Roblox to spot merchants. Rejoins in about 30 seconds. Keep MMacro running')
 BLOCK_HOLD_S = 60                       # re-blocked sooner = being undone
-BOSS_BIOMES = {'Boss': 'GRAVEYARD', 'Sinister P.': 'PUMPKIN MOON'}
-BOSS_EARLY_S = 5                        # seen just before its biome starts still counts
-BOSS_UNREAD_S = 60                      # just joined: wait for the biome
 MERCHANT_TRIES = 3                      # retried while the merchant stays
 
 LOG_MAX = 4 << 20
@@ -341,16 +354,13 @@ def _note(tag, msg):
         pass
 
 
-CACHE_UNREADABLE = ('Roblox\'s cache (rbx-storage.db) could not be read, so merchants and the boss are not seen. Close '
-                    'Roblox, delete the rbx-storage.db files in %s (Roblox makes them again) and '
-                    'open Roblox normally, not as administrator.'
+CACHE_UNREADABLE = ("MMacro can't see merchants: it can't read a Roblox file. Close Roblox, delete the rbx-storage.db files in %s (Roblox makes them again), then open Roblox normally, not as administrator."
                     % ('%LOCALAPPDATA%\\Roblox' if plat.WIN else plat.roblox_dir()))
-STORE_ROBLOX = ('Merchant detection reads Roblox\'s cache (rbx-storage.db), which was not found on this PC. It works '
-                'with Roblox from roblox.com, Bloxstrap or Fishstrap.\n\nOpen Roblox once, or leave Merchant detection '
-                'off.')
-MERCHANTS_HINT = 'Posts a merchant an alt sees in another server, once per server. Needs Merchant detection on'
-FIX_HINT = ('Roblox on this PC stops downloading game files, so every merchant visit shows in every account. '
-            'Windows asks for admin. Some looks and effects may be missing. For Roblox opened after this')
+STORE_ROBLOX = ('Merchant Detection needs a Roblox file (rbx-storage.db) not found on this PC. Works with Roblox from roblox.com, Bloxstrap or Fishstrap.\n\nOpen Roblox once and try again, or turn Merchant Detection off.')
+MERCHANTS_HINT = "Discord message when a merchant shows in an alt's server. Needs Merchant Detection on"
+ALT_FIXES = {'signin': 'Sign in again', 'browser': 'Open in a browser', 'open': 'Open it', 'link': 'Set server', 'resume': 'Resume',
+             'close': 'Close Roblox to fix'}
+FIX_HINT = ('Keep on, or MMacro only notices a merchant the first time it comes. Windows asks permission. Some looks and effects may be missing. Works from the next time Roblox opens')
 
 
 F2_GRACE_S = 0.5                # F2 this soon after Start is the same key press, not a stop
@@ -453,7 +463,7 @@ PING = {'GLITCHED', 'DREAMSPACE', 'CYBERSPACE', 'SINGULARITY'}
 EVERYONE = multi_hooks.RARE
 PING_IDS = re.compile(r'&?\d{15,25}')
 CLIP_COLOURS = ((10 ** 10, 0xFFC94D), (10 ** 9, 0xB38CFF), (10 ** 8, 0x58B9FF), (1, EMBED_GOOD))  # by rarity
-MERCHANT_COLOURS = {'Rin': 0xFF8C00, 'Mari': 0xFFD700, 'Jester': 0x9B59B6, 'Boss': 0x6A0DAD, 'Sinister P.': 0x6A0DAD}
+MERCHANT_COLOURS = {'Rin': 0xFF8C00, 'Mari': 0xFFD700, 'Jester': 0x9B59B6}
 
 
 def base_biome(name):
@@ -496,6 +506,11 @@ def uk_ahead_s(t):
     last_sunday = lambda m: (lambda d: d - (time.gmtime(d).tm_wday + 1) % 7 * 86400)(
         calendar.timegm((y, m, 31, 1, 0, 0)))
     return 3600 if last_sunday(3) <= t < last_sunday(10) else 0
+
+
+def dailyq_today():
+    """The daily quests' day number: they change for everyone at midnight UTC."""
+    return int((utc_now() - DAILYQ_NEW_S) // 86400)
 
 
 def next_daily(now=None):
@@ -641,7 +656,7 @@ def logo_png():
 def server_field(link):
     link = (link or '').strip()
     if not link:
-        return 'No private server inserted'
+        return 'No private server link'
     if link.startswith(('https://', 'http://')) and ' ' not in link:
         return '[Join](%s)' % link[:900]
     return link[:1000]
@@ -704,12 +719,10 @@ def post_merchant(webhook_url, name, server='', accounts=()):
     ping = merchant_ping(name)
     if ping is None:
         return
-    title = {'Boss': 'Sinister S. has spawned', 'Sinister P.': 'Sinister P. has spawned'}.get(
-        name, 'Merchant Arrived - %s' % name)
     fields = [('Private server', server_field(server), True)]
     if accounts:
         fields.append(('Accounts', ', '.join(accounts), True))
-    post_event(webhook_url, title, 'Found <t:%d:R>' % utc_now(),
+    post_event(webhook_url, 'Merchant Arrived - %s' % name, 'Found <t:%d:R>' % utc_now(),
                MERCHANT_COLOURS.get(name, EMBED_GOLD), 'Merchant', fields, ping, footer=False)
 
 
@@ -1010,11 +1023,11 @@ class Calibrate(tk.Toplevel):
         self.only = points is not None          # only these buttons (Play, Contract)
         sections = [(None, points)] if points else [
             ('Items (Auto SC + BR)', game.POINTS), ('Fishing', game.FISH_POINTS),
-            ('Merchant collection', game.MERCHANT_POINTS), ('Daily rewards', game.DAILY_POINTS)]
+            ('Merchant Buying', game.MERCHANT_POINTS), ('Daily Rewards', game.DAILY_POINTS)]
         self.points = [p for _, group in sections for p in group]
         self.capturing = None
         self.banner = None
-        self.title('Calibrate buttons')
+        self.title('Set Buttons')
         tall = 230 + 52 * len(self.points) if points else 520
         self.geometry('460x%d' % min(tall, self.winfo_screenheight() - 140))
         self.minsize(420, 300)
@@ -1024,8 +1037,8 @@ class Calibrate(tk.Toplevel):
 
         head = tk.Frame(self, bg=BG)
         head.pack(fill='x', padx=22, pady=(20, 12))
-        tk.Label(head, text='Buttons', bg=BG, fg=TEXT, font=(UIB, 14)).pack(anchor='w')
-        tk.Label(head, text='Only use Set if a click misses',
+        tk.Label(head, text='Fix Missed Clicks', bg=BG, fg=TEXT, font=(UIB, 14)).pack(anchor='w')
+        tk.Label(head, text='Use only if a click misses',
                  bg=BG, fg=DIM, font=(UI, 9), wraplength=400, justify='left', anchor='w').pack(fill='x', pady=(4, 0))
 
         bar = tk.Frame(self, bg=BG)
@@ -1109,7 +1122,7 @@ class Calibrate(tk.Toplevel):
                     reset.pack_forget()
         for names, summary in self.sections:
             n = sum(1 for name in names if name in stored)
-            summary.configure(text='%d set' % n if n else 'all auto' if all(x in game.BUILT_IN for x in names)
+            summary.configure(text='%d set' % n if n else 'all automatic' if all(x in game.BUILT_IN for x in names)
                               else 'not set', fg=GOOD if n else DIM)
         left = [n for n, _ in self.points if n not in stored and n not in game.BUILT_IN]
         self.done_b.configure(text='Done' if not left else 'Done  (%d still to set)' % len(left))
@@ -1180,7 +1193,7 @@ class Calibrate(tk.Toplevel):
             self.app._cal_window = None
             self.destroy()
             return
-        self.app.phase('calibrated buttons saved', GOOD)
+        self.app.phase('buttons saved', GOOD)
         self.app._cal_window = None
         self.destroy()
 
@@ -1241,6 +1254,15 @@ class Toast:
         ctypes.windll.user32.ShowWindow(self.hwnd, 0)
 
 
+def dropped_client(watch):
+    """The open Roblox itself logged that drop and nothing since: it still shows the Disconnected box."""
+    try:
+        return (watch.path is not None and game._log_age(watch.path) >= 60
+                and 0 < game.psutil.Process(game.roblox_window().pid).create_time() < game._stat(watch.path, 'st_mtime'))
+    except Exception:
+        return False
+
+
 def memory_left(at, cap=None):
     """Seconds until a saved Memory Match time; 0 when it's past, not a number or too far off."""
     try:
@@ -1248,6 +1270,10 @@ def memory_left(at, cap=None):
     except (TypeError, ValueError):
         return 0.0
     return left if 0 < left <= (cap or MEMORY_EVERY_S) else 0.0
+
+
+# stop_why after a Stop by the user, not a watchdog, crash or closed Background window
+USER_STOPS = ('Stop pressed', 'F2 pressed', 'Paused from Discord', 'MMacro was closed')
 
 
 class App:
@@ -1292,7 +1318,6 @@ class App:
         self.merchant_due = None
         self.merchant_at = 0.0
         self._merchant_posted = {}
-        self._boss_seen = {}        # boss: posted if its biome starts by this time
         self.collect = False
         self.wanted = {}
         self.collect_names = set()
@@ -1302,7 +1327,7 @@ class App:
         self.crack_on = False       # crack after a merchant or rejoin
         self.in_dimension = True    # merchants and rejoins leave it
         self.eden_leave = set()     # biomes waited out in the main world (reset there, crack when it ends)
-        self.eden_back = False      # left for one of them: crack once the biome changes
+        self.eden_back = ''         # why the crack is owed: used once the walks due are done
         self.spawn_at = 0.0             # last real server join (not Start): at spawn then
         self.moved_at = 0.0             # last walk of any kind (or Start): spawn_at > moved_at = still on the pad
         self.quest_fresh = True         # no Start yet: the first one goes straight to the Quest Board
@@ -1311,7 +1336,8 @@ class App:
         self.abyssal_at = -1e9      # nor the Abyssal swap for a walk
         self.aura_logged = (None, 0.0)
         self.worn = set()           # auras worn this session: one worn again was put back on, not rolled
-        self.br_used, self.br_try = {}, {}   # SC/BR use times and retries, checked for a biome after
+        self.br_used, self.br_retry = None, False   # last BR visit (start, end), checked for a biome after
+        self.items_held = False     # a held back use was posted
         self.run_wall = 0.0
         self.equip_fails = 0
         self.joined_at = 0.0
@@ -1377,8 +1403,8 @@ class App:
             note('ui', 'WARN more_settings_off type=%s msg="%s"' % (type(e).__name__, e))
         if self.eden_on.get() and self.fish_on.get():
             self.fish_on.set(False)                     # both on: keep Eden
-        self.eden_on.trace_add('write', lambda *a: self._one_of(self.eden_on, self.fish_on, 'Auto fishing'))
-        self.fish_on.trace_add('write', lambda *a: self._one_of(self.fish_on, self.eden_on, 'Eden detector'))
+        self.eden_on.trace_add('write', lambda *a: self._one_of(self.eden_on, self.fish_on, 'Auto Fishing'))
+        self.fish_on.trace_add('write', lambda *a: self._one_of(self.fish_on, self.eden_on, 'Eden Detector'))
         self._sidebar()
         self.tab.trace_add('write', self._show_tab)
         self._show_tab()
@@ -1467,17 +1493,9 @@ class App:
     def _multi_nav(self, *_):
         if self.multi_on.get():
             multi_accounts.hold_mutex()     # a main opened before Start would be shut by the first alt
-            self.nav['accounts'].pack(fill='x', padx=10, pady=1, after=self.nav['macro'])
-        else:
-            self.nav['accounts'].pack_forget()
-            if self.tab.get() == 'accounts':
-                self.tab.set('dashboard')
 
     def _show_tab(self, *_):
         key = self.tab.get()
-        if key == 'accounts' and not self.multi_on.get():
-            self.tab.set('dashboard')
-            return
         for page in self.pages.values():
             page.pack_forget()
         if getattr(self, 'more', None):
@@ -1517,10 +1535,10 @@ class App:
 
     def _items_card(self, parent):
         box = card(parent, fill='x', padx=16, pady=10)
-        self.auto_items = self._toggle(box, 'Auto SC + BR', 'Uses one of each as it runs out', 'auto_items')
+        self.auto_items = self._toggle(box, 'Auto SC + BR', 'Uses a Strange Controller and Biome Randomizer when ready. Skips biomes Auto Potions uses', 'auto_items')
         self._hold_row(box)
         rule(box)
-        self.selector_on = self._toggle(box, 'Auto Biome Selector', 'Every hour',
+        self.selector_on = self._toggle(box, 'Auto Biome Selector', 'Uses the Biome Selector every hour for the picked biome',
                                         'selector_on')
         opts = self._when(box, self.selector_on, pady=(0, 10))
         row = tk.Frame(opts, bg=PANEL)
@@ -1543,14 +1561,14 @@ class App:
         opts = self._when(box, self.auto_items, pady=(0, 8))
         row = tk.Frame(opts, bg=PANEL)
         row.pack(fill='x', padx=22)
-        tk.Label(row, text="Doesn't use in", bg=PANEL, fg=TEXT, font=(UIB, 10)).pack(side='left', anchor='n')
+        tk.Label(row, text='Biomes to Skip', bg=PANEL, fg=TEXT, font=(UIB, 10)).pack(side='left', anchor='n')
         pick = tk.Button(row, text='Pick ▾', padx=10, **SMALL_BUTTON)
         pick.configure(command=lambda: self._hold_menu(pick))
         pick.pack(side='right', anchor='n')
         names = tk.Label(row, bg=PANEL, fg=DIM, font=(UI, 9), anchor='w', justify='left', wraplength=240)
         names.pack(side='left', fill='x', expand=True, padx=(8, 8))
         shown = lambda *_: names.configure(text=', '.join(pretty(n) for n, v in self.hold_pick.items() if v.get())
-                                           or 'Nothing, it rerolls in every biome')
+                                           or 'None picked: MMacro changes every biome')
         for var in self.hold_pick.values():
             var.trace_add('write', shown)
             var.trace_add('write', lambda *_: self._autosave_later())
@@ -1577,10 +1595,10 @@ class App:
 
     def _settings_card(self, parent):
         box = card(parent, fill='x', padx=16, pady=10)
-        self.anti_afk = self._toggle(box, 'Anti-AFK', 'Jumps every 5 minutes so you don\'t get kicked', 'anti_afk')
+        self.anti_afk = self._toggle(box, 'Anti-AFK', 'Jumps every 5 minutes so Roblox does not kick for idling', 'anti_afk')
         rule(box)
         self.clip_on = tk.BooleanVar(value=bool(self.cfg.get('clip_on')))
-        row, text = self._row(box, 'Clip rare auras', 'Saves a clip when you roll one', lambda r: Check(r, self.clip_on))
+        row, text = self._row(box, 'Clip Rare Auras', 'Saves a video when a rare aura is rolled', lambda r: Check(r, self.clip_on))
         tk.Button(row, text='Clips', command=self._open_clips, padx=12, **SMALL_BUTTON).pack(side='right', padx=(12, 0),
                                                                                          before=text)
         text = self._when(text, self.clip_on)
@@ -1598,16 +1616,16 @@ class App:
         keys.pack(fill='x', pady=(4, 0))
         self.clip_key_on = tk.BooleanVar(value=bool(self.cfg.get('clip_key_on')))
         Check(keys, self.clip_key_on, side=14).pack(side='left')
-        tk.Label(keys, text='use my recorder', bg=PANEL, fg=DIM, font=(UI, 8)).pack(side='left', padx=(6, 0))
+        tk.Label(keys, text='Own Recorder', bg=PANEL, fg=DIM, font=(UI, 8)).pack(side='left', padx=(6, 0))
         self.clip_keys = tk.StringVar(value=self.cfg.get('clip_keys') or 'Win+Alt+G')
         self.clip_key_button = tk.Button(keys, textvariable=self.clip_keys, command=self._set_clip_keys, padx=8,
                                          **dict(SMALL_BUTTON, font=(MONO, 9), pady=1))
         self.clip_key_button.pack(side='left', padx=(6, 0))
-        tk.Label(text, text='Click the key box then press your clip key', bg=PANEL, fg=DIM,
+        tk.Label(text, text='Click the key box, then press the clip key', bg=PANEL, fg=DIM,
                  font=(UI, 8), anchor='w').pack(fill='x', pady=(2, 0))
         rule(box)
         self.equip_on = tk.BooleanVar(value=bool(self.cfg.get('equip_on')))
-        row, text = self._row(box, 'Keep an aura equipped', 'Puts it back on after every roll',
+        row, text = self._row(box, 'Auto Equip Aura', 'Puts the chosen aura back on after a new roll',
                               lambda r: Check(r, self.equip_on))
         line = tk.Frame(self._when(text, self.equip_on), bg=PANEL)
         line.pack(fill='x', pady=(4, 0))
@@ -1620,31 +1638,33 @@ class App:
         name_box.bind('<Return>', lambda e: self._correct_aura())
         self._correct_aura(quiet=True)
         rule(box)
-        self._row(box, 'Buttons', 'Only needed if a click misses',
-                  lambda r: tk.Button(r, text='Calibrator', command=self.calibrate, padx=12, **SMALL_BUTTON))
+        self._row(box, 'Fix Missed Clicks', 'Teaches MMacro where the buttons are. Only if it clicks the wrong place',
+                  lambda r: tk.Button(r, text='Set buttons', command=self.calibrate, padx=12, **SMALL_BUTTON))
         rule(box)
         self.auto_reconnect = tk.BooleanVar(value=bool(self.cfg.get('auto_reconnect')))
-        row, text = self._row(box, 'Auto reconnect', 'Rejoins your private server after a disconnect',
+        row, text = self._row(box, 'Auto Reconnect', 'Rejoins your private server after a disconnect',
                               lambda r: Check(r, self.auto_reconnect))
-        tk.Button(row, text='Set Play', command=lambda: self.calibrate(game.PLAY_POINT), padx=12,
+        # turned off mid-run counts at once
+        self.auto_reconnect.trace_add('write', lambda *_: setattr(self, 'reconnect_on', bool(
+            self.auto_reconnect.get() and game.deeplink(self.server_link))))
+        tk.Button(row, text='Set Play button', command=lambda: self.calibrate(game.PLAY_POINT), padx=12,
                   **SMALL_BUTTON).pack(side='right', padx=(12, 0), before=text)
         rule(box)
-        self.rejoin_browser = self._toggle(box, 'Rejoin through browser', 'Use this if the Roblox link won\'t open the game',
+        self.rejoin_browser = self._toggle(box, 'Rejoin Through Browser', "For when Auto Reconnect can't open Roblox",
                                            'rejoin_browser')
         rule(box)
         saved = self.cfg.get('pc_speed') or ('potato' if self.cfg.get('low_end') else 'normal')
         if self.cfg.get('pc_speed_v') != 2 and speed_of(saved) == 1.0:
             saved = 'normal'
         self.pc_speed = tk.DoubleVar(value=speed_of(saved))
-        self._row(box, 'PC speed', 'Normal is 1.0x, Fast 1.4x. Slide left if your PC lags: slower mouse, longer '
-                  'waits. Past Fast only the mouse gets quicker', self._speed_slider)
+        self._row(box, 'PC Speed', '1.0x is normal. Left if the PC lags, right to go faster. Above 1.4x only the mouse gets faster', self._speed_slider)
         rule(box)
-        self.multi_on = self._toggle(box, 'Multi-account mode', 'Run alt accounts next to your main one', 'multi_on')
+        self.multi_on = self._toggle(box, 'Multi Macro', 'Play other accounts beside the main one', 'multi_on')
 
     def _speed_slider(self, parent):
         frame = tk.Frame(parent, bg=PANEL)
         fast = self.pc_fast = tk.DoubleVar(value=shown_speed(self.pc_speed.get()))
-        Slider(frame, fast, 0.4, 4.0, 0.1, ((0.4, 'Potato'), (1.0, ''), (1.4, ''), (4.0, 'Max'))).pack(
+        Slider(frame, fast, 0.4, 4.0, 0.1, ((0.4, 'Slowest'), (1.0, ''), (1.4, ''), (4.0, 'Fastest'))).pack(
             side='left')
         shown = tk.Label(frame, bg=SUNK, fg=ACCENT, font=(UIB, 9), width=5, padx=4, pady=2,
                          highlightthickness=1, highlightbackground=EDGE)
@@ -1659,23 +1679,22 @@ class App:
 
     def _craft_card(self, parent):
         box = card(parent, fill='x', padx=16, pady=(0, 10))
-        self.craft_hp = self._toggle(box, 'Auto Heavenly Potion', 'Turns the recipe\'s Auto on at Stella\'s cauldron '
-                                     'once, then buys %d Lucky Potions at Flarg after each one is crafted. Needs '
-                                     'Auto fishing' % CRAFT_LUCKIES, 'craft_hp')
+        self.craft_hp = self._toggle(box, 'Auto Heavenly Potion', "Heavenly Potions at Stella's cauldron. "
+                                                                  "Each one needs %d Lucky Potions. Buying them "
+                                                                  "needs Auto Fishing" % CRAFT_LUCKIES, 'craft_hp')
         rule(box)
-        self.craft_on = self._toggle(box, 'Auto craft', 'Takes turns on these at Stella\'s cauldron: turns each '
-                                     'one\'s Auto on for its turn, adds everything and crafts', 'craft_on')
+        self.craft_on = self._toggle(box, 'Auto Craft', "Crafts picked items at Stella's cauldron, one by one", 'craft_on')
         if self.craft_hp.get() and self.craft_on.get():
             self.craft_on.set(False)
-        both = 'Auto Heavenly Potion and Auto craft'
-        self.craft_hp.trace_add('write', lambda *a: self._one_of(self.craft_hp, self.craft_on, 'Auto craft', both))
+        both = 'Auto Heavenly Potion and Auto Craft'
+        self.craft_hp.trace_add('write', lambda *a: self._one_of(self.craft_hp, self.craft_on, 'Auto Craft', both))
         self.craft_on.trace_add('write', lambda *a: self._one_of(self.craft_on, self.craft_hp,
                                                                  'Auto Heavenly Potion', both))
         opts = self._when(box, self.craft_on, pady=(0, 10))
         self.craft_names =tk.StringVar(value=self.cfg.get('craft_names', 'Heavenly Potion'))
         head = tk.Frame(opts, bg=PANEL)
         head.pack(fill='x', padx=22, pady=(8, 4))
-        tk.Label(head, text='Items', bg=PANEL, fg=TEXT, font=(UIB, 10)).pack(side='left')
+        tk.Label(head, text='Items to Craft', bg=PANEL, fg=TEXT, font=(UIB, 10)).pack(side='left')
         pick = tk.Button(head, text='List ▾', padx=10, **SMALL_BUTTON)
         pick.configure(command=lambda: self._craft_menu(pick))
         pick.pack(side='right')
@@ -1684,20 +1703,18 @@ class App:
         self.craft_rows = {}
         for name in self._craft_picked():
             self._craft_row(name)
-        self.craft_every = self._field(opts, 'Each turn', str(self.cfg.get('craft_every', 60)),
-                                       'Minutes on one item before the next')
-        self.craft_readd = self._toggle(opts, 'Add all after item crafted', 'Goes back to add everything for an '
-                                        'item as soon as its crafted notification shows', 'craft_readd')
+        self.craft_every = self._field(opts, 'Time per Item', str(self.cfg.get('craft_every', 60)),
+                                       'Minutes before the next item')
+        self.craft_readd = self._toggle(opts, 'Refill After Crafting', 'Adds all ingredients again right after each craft', 'craft_readd')
         rule(box)
-        self.memory_on = self._toggle(box, 'Auto Memory Match', 'Walks to the Memory Match stand when it\'s ready '
-                                      '(every 12 hours) and plays every pair from memory', 'memory_on')
+        self.memory_on = self._toggle(box, 'Auto Memory Match', 'Plays every 12 hours, when ready', 'memory_on')
         opts = self._when(box, self.memory_on, pady=(0, 10))
-        self._row(opts, 'Rewards to skip', 'Click the useless ones',
+        self._row(opts, 'Rewards to Skip', 'Tries to match the rest',
                   lambda r: tk.Button(r, text='Pick', command=self._skip_window, bg=SUNK, fg=TEXT, activebackground=EDGE,
                                       activeforeground=TEXT, relief='flat', font=(UIB, 9), padx=14, cursor='hand2',
                                       borderwidth=0, highlightthickness=1, highlightbackground=EDGE))
         rule(box)
-        self.quest_on = self._toggle(box, 'Auto Quest Board', 'Auto claims and finishes quests. Toggle below', 'quest_on')
+        self.quest_on = self._toggle(box, 'Auto Quest Board', 'Takes, finishes and claims quests. Pick which below', 'quest_on')
         opts = self._when(box, self.quest_on, pady=(0, 10))
         kinds = self.cfg.get('quest_kinds', ['aura', 'biome', 'meditation'])
         self.quest_kinds = {}
@@ -1705,20 +1722,25 @@ class App:
             var = self.quest_kinds[key] = tk.BooleanVar(value=key in kinds)
             self._row(opts, label, QUEST_HINTS.get(key, ''), lambda r, v=var: Check(r, v))
         self.quest_dismiss = tk.BooleanVar(value=self.cfg.get('quest_dismiss', False))
-        self._row(opts, 'Dismiss the rest', "Off: quests it won't do stay on the board", lambda r: Check(r, self.quest_dismiss))
+        self._row(opts, 'Dismiss Other Quests', 'Removes quests not turned on, so new ones show. Off: keeps them on the board', lambda r: Check(r, self.quest_dismiss))
         self.quest_skip = tk.StringVar(value=self.cfg.get('quest_skip', ''))
-        self._row(opts, 'Quests to dismiss', 'Comma-separated, e.g. Jake Warp Potion: dismissed instead of done',
+        self._row(opts, 'Quests to Dismiss', 'Quest names with commas between them, like Give Warp Potion to Jake',
                   lambda r: entry(r, self.quest_skip, width=22, font=(UI, 10)), ipady=4)
         self.hunt_aura = tk.StringVar(value=self.cfg.get('hunt_aura', ''))
-        self._row(opts, 'Player Hunt aura', 'Put on in the public server; its skills are spammed',
+        self._row(opts, 'Player Hunt Aura', 'Aura for fights in the public server. MMacro keeps using its skills',
                   lambda r: entry(r, self.hunt_aura, width=16, font=(UI, 10)), ipady=4)
         rule(box)
-        self.fischl_on = self._toggle(box, 'Auto Fischl shop', 'Buys from his daily shop once a day (skip list on the web page)',
+        self.fischl_on = self._toggle(box, 'Auto Fischl Shop', "Buys from Fischl's daily shop once a day",
                                       'fischl_on')
         rule(box)
-        self.chalice_on = self._toggle(box, 'Auto Chalice', 'Offers at the Grail in each new biome for its boost',
-                                       'chalice_on', ask=lambda: messagebox.askyesno('Auto Chalice', chalice.WARN,
-                                                                                     icon='warning', parent=self.root))
+        self.dailyq_on = self._toggle(box, 'Auto Daily Quests', 'Finishes daily quests and claims them', 'dailyq_on')
+        rule(box)
+        self.bless_on = self._toggle(box, 'Auto Obby Blessing', 'Runs the obby for the Basic Blessing on a timer',
+                                     'bless_on')
+        rule(box)
+        self.chalice_on = self._toggle(box, 'Auto Chalice', "Gives the biome's item to the Grail in each new biome "
+                                                            "for its boost",
+                                       'chalice_on', ask=lambda: warn.sure('Auto Chalice', chalice.WARN, self.root))
         picked = self.cfg.get('chalice_biomes', list(chalice.BOOST))
         self.chalice_pick = {b: tk.BooleanVar(value=b in picked) for b in chalice.BOOST}
         self.chalice = chalice.Boost(self.cfg.get('chalice_active'), self.cfg.get('chalice_until', 0))
@@ -1729,21 +1751,19 @@ class App:
             old.destroy()
         top = self._skip_top = tk.Toplevel(self.root, bg=BG)
         top.after(30, lambda: dark_title(top))
-        top.title('Memory Match rewards')
+        top.title('Memory Match Rewards')
         top.attributes('-topmost', True)
         names = memmatch.rewards()
         skip = set(game.load_settings().get('memory_skip') or [])
         before = set(skip)
-        tk.Label(top, text="Click the rewards you DON'T want (red). They are skipped; every other reward is still "
-                           'matched. A skipped one is never paired on purpose', bg=BG, fg=DIM,
+        tk.Label(top, text="Click rewards to skip (red). Skipped ones are never paired on purpose. "
+                           'All others are matched', bg=BG, fg=DIM,
                  font=(UI, 9), wraplength=620, justify='left').pack(padx=12, pady=(10, 0))
 
         def done():
             top.destroy()
             if skip and skip != before:
-                messagebox.showinfo('Rewards to skip', 'Memory Match will SKIP these rewards:\n\n%s\n\n'
-                                    'This is a list of what to avoid, not the only rewards it goes for: every other '
-                                    'reward is still matched. A skipped one is never paired on purpose.'
+                messagebox.showinfo('Rewards to Skip', 'Memory Match will SKIP these rewards:\n\n%s\n\nMMacro tries to match all the others.'
                                     % '\n'.join(sorted(os.path.splitext(n)[0] for n in skip)), parent=self.root)
         top.protocol('WM_DELETE_WINDOW', done)
         grid = tk.Frame(top, bg=BG)
@@ -1811,7 +1831,7 @@ class App:
 
     def _pop_card(self, parent):
         box = card(parent, fill='x', padx=16, pady=(0, 10))
-        self.pop_on = self._toggle(box, 'Auto pop', 'Uses potions when a biome starts', 'pop_on')
+        self.pop_on = self._toggle(box, 'Auto Potions', 'Uses picked potions when a biome starts', 'pop_on')
         box = self._when(box, self.pop_on)
         self.pop_sets = {}
         saved = self.cfg.get('pop_items')
@@ -1821,7 +1841,7 @@ class App:
             saved = {b: dict(saved) for b in (old if isinstance(old, list) else POP_BIOMES)}
         for biome, items in saved.items():
             if biome in BIOME_COLOURS and isinstance(items, dict):
-                self.pop_sets[biome] = {n: str(a) for n, a in items.items() if n in potions.POTIONS}
+                self.pop_sets[biome] = {n: str(a) for n, a in items.items() if n in potions.POP}
         self.pop_box = tk.Frame(box, bg=PANEL)
         self.pop_box.pack(fill='x', padx=12)
         self.pop_frames = {}
@@ -1876,8 +1896,11 @@ class App:
         tk.Label(row, text=name, bg=PANEL, fg=ACCENT, font=(UI, 9), anchor='w').pack(side='left', padx=(18, 0))
         tk.Button(row, text='\u2715', command=lambda: self._drop_pop(biome, name), padx=6, **SMALL_BUTTON).pack(
             side='right', padx=(6, 6))
+        tk.Button(row, text='\u2191', command=lambda: self._pop_up(biome, name), padx=6, **SMALL_BUTTON).pack(
+            side='right', padx=(6, 0))
         entry(row, amount, width=5, justify='center', font=(MONO, 9)).pack(side='right', ipady=2)
-        tk.Label(row, text='Amount', bg=PANEL, fg=DIM, font=(UI, 8)).pack(side='right', padx=(0, 6))
+        tk.Label(row, text='1 = on, 0 = off' if name == potions.BLESSING else 'Amount', bg=PANEL, fg=DIM,
+                 font=(UI, 8)).pack(side='right', padx=(0, 6))
 
         def edited(*_):
             self.pop_sets[biome][name] = amount.get()
@@ -1890,16 +1913,38 @@ class App:
             self._menu.destroy()
         menu = self._menu = tk.Menu(self.root, tearoff=0, bg=SUNK, fg=TEXT, activebackground=ACCENT, activeforeground=BG,
                                     font=(UI, 9), relief='flat', borderwidth=0)
-        for name in potions.POTIONS:
+        for name in potions.POP:
             if name not in self.pop_sets[biome]:
-                menu.add_command(label=name, command=lambda n=name: self._add_pop(biome, n))
+                menu.add_command(label=name, command=lambda n=name: (
+                    n != potions.BLESSING or self.bless_ok(biome)) and self._add_pop(biome, n))
         menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
+
+    def bless_ok(self, biome):
+        """Obby blessing in a common biome: warn first."""
+        return pings_everyone(biome) or warn.sure('Obby blessing in ' + pretty(biome), potions.BLESS_WARN
+                                                  + '\n\nUse it in %s?' % pretty(biome), self.root)
 
     def _add_pop(self, biome, name):
         self.pop_sets[biome][name] = '1'
         self._pop_row(biome, name)
         self._autosave_later()
         self.root.after_idle(self._fit_window)
+
+    def _pop_up(self, biome, name):
+        names = list(self.pop_sets[biome])
+        i = names.index(name)
+        if i:
+            names[i - 1:i + 1] = names[i], names[i - 1]
+            self._pop_order(biome, names)
+
+    def _pop_order(self, biome, names):
+        """Put a biome's list in this order: it is popped from the top down."""
+        self.pop_sets[biome] = {n: self.pop_sets[biome][n] for n in names}
+        for n in names:
+            row = self.pop_frames[biome][1][n]
+            row.pack_forget()
+            row.pack(fill='x', pady=1)
+        self._autosave_later()
 
     def _drop_pop(self, biome, name):
         self.pop_sets[biome].pop(name, None)
@@ -1908,29 +1953,30 @@ class App:
         self.root.after_idle(self._fit_window)
 
     def pop_items(self):
-        """{biome: {potion: amount}} for biomes with potions, in list order; blank or bad amounts count as 1."""
+        """{biome: {potion: amount}} for biomes with potions, in list order; blank or bad amounts count as 1, 0 is
+        skipped."""
         out = {}
         for biome, items in self.pop_sets.items():
-            got = {n: int(a) if a.strip().isdecimal() and int(a) > 0 else 1 for n, a in items.items()}
+            got = {n: int(a) if a.strip().isdecimal() else 1 for n, a in items.items()}
             if got:
                 out[biome] = got
         return out
 
     def _eden_card(self, parent):
         box = card(parent, fill='x', padx=16, pady=10)
-        self.eden_on = self._toggle(box, 'Eden detector', 'Pings your webhook when Eden shows up', 'eden_on')
+        self.eden_on = self._toggle(box, 'Eden Detector', 'Discord message when Eden shows up', 'eden_on')
         rule(box)
         self.eden_path = tk.BooleanVar(value=bool(self.cfg.get('eden_path')))
         row, text = self._row(box, 'Walk to Eden', '', lambda r: Check(r, self.eden_path))
-        tk.Button(row, text='Set Contract', command=lambda: self.calibrate(eden.POINTS), padx=12,
+        tk.Button(row, text='Set button', command=lambda: self.calibrate(eden.POINTS), padx=12,
                   **SMALL_BUTTON).pack(side='right', padx=(12, 0), before=text)
         rule(box)
-        self.eden_record = self._toggle(box, 'Record Eden', 'Saves a 60 second clip of Eden', 'eden_record')
+        self.eden_record = self._toggle(box, 'Record Eden', 'Saves a 60 second video of Eden', 'eden_record')
         rule(box)
-        tk.Label(box, text='ID', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22, pady=(10, 3))
+        tk.Label(box, text='Discord Ping', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22, pady=(10, 3))
         self.eden_ping = tk.StringVar(value=self.cfg.get('eden_ping', ''))
         entry(box, self.eden_ping, font=(MONO, 9)).pack(fill='x', padx=22, ipady=6)
-        hint = tk.Label(box, text='Discord user id pinged for Eden',
+        hint = tk.Label(box, text='Discord user ID pinged when Eden shows up',
                         bg=PANEL, fg=DIM, font=(UI, 8), anchor='w', justify='left')
         hint.pack(fill='x', padx=22, pady=(4, 12))
         hint.bind('<Configure>', lambda e: hint.configure(wraplength=e.width))
@@ -1941,7 +1987,7 @@ class App:
         for pfp, name, *what in (('axolotl.png', 'Manas', 'Solo developer and creator of MMacro'),
                                  ('coteab.png', '@criticize.', 'Fishing logic from Coteab',
                                   'took like 2% but he wants to aurafarm so hes on here now ig'),
-                                 ('jirach1.gif', 'Cresqnt and Jirach1', 'Multi-account mode from M.J.JARAM')):
+                                 ('jirach1.gif', 'Cresqnt and Jirach1', 'Multi Macro from M.J.JARAM')):
             row = tk.Frame(box, bg=PANEL)
             row.pack(fill='x', padx=22, pady=14)
             try:
@@ -1976,12 +2022,12 @@ class App:
     def _report_card(self, parent):
         from webui import actions_report
         box = card(parent, fill='x', padx=16, pady=10)
-        tk.Label(box, text='What went wrong?', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22, pady=(12, 3))
+        tk.Label(box, text='Problem', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22, pady=(12, 3))
         wrong = tk.Text(box, height=5, bg=SUNK, fg=TEXT, insertbackground=TEXT, relief='flat', wrap='word', font=(UI, 9),
                         highlightthickness=1, highlightbackground=EDGE, highlightcolor=PINK)
         wrong.pack(fill='x', padx=22)
-        tk.Label(box, text='This will send your MMacro version, resolution and scale, logs and your settings. '
-                 'Sensitive information like passwords/webhooks are not sent. Only Manas can read it.', bg=PANEL,
+        tk.Label(box, text='Also sends MMacro version, screen size, logs and settings. Passwords, '
+                           'webhooks and sign-ins are not sent. Only Manas can read it', bg=PANEL,
                  fg=DIM, font=(UI, 8), anchor='w', justify='left', wraplength=560).pack(fill='x', padx=22, pady=(6, 8))
         said = tk.Label(box, text='', bg=PANEL, fg=DIM, font=(UI, 9), anchor='w', justify='left', wraplength=560)
         row = tk.Frame(box, bg=PANEL)
@@ -2011,7 +2057,7 @@ class App:
         head = tk.Frame(box, bg=PANEL)
         head.pack(fill='x', padx=22, pady=(16, 8))
         tk.Label(head, text='Alts', bg=PANEL, fg=TEXT, font=(UIB, 10)).pack(side='left')
-        tk.Button(head, text='Import from Roblox Account Manager', command=self._import_alts, padx=12,
+        tk.Button(head, text='Account Manager Import', command=self._import_alts, padx=12,
                   **SMALL_BUTTON).pack(side='right')
         tk.Button(head, text='Add', command=self._add_alt, padx=12, **SMALL_BUTTON).pack(side='right', padx=(0, 8))
         self.alt_rows = tk.Frame(box, bg=PANEL)
@@ -2019,22 +2065,21 @@ class App:
         self.alts, self.alt_status = [], {}
 
         box = card(parent, fill='x', pady=(0, 12))
-        self.multi_limit = self._field(box, 'Window limit', str(self.cfg.get('multi_limit', 4)), 'Most alts open at once')
+        self.multi_limit = self._field(box, 'Max Alts Open', str(self.cfg.get('multi_limit', 4)), 'The rest wait for their turn')
         rule(box)
-        self.multi_stagger = self._field(box, 'Time between starts', str(self.cfg.get('multi_stagger', 8)),
-                                         'Seconds between opening one alt and the next')
+        self.multi_stagger = self._field(box, 'Wait Between Alts', str(self.cfg.get('multi_stagger', 8)),
+                                         'Seconds to wait before the next alt opens')
         rule(box)
-        self.multi_spares = self._toggle(box, 'Spares', 'Alts past the window limit wait, and take the place of one '
-                                         'that will not start again', 'multi_spares')
+        self.multi_spares = self._toggle(box, 'Spare Alts', 'If an alt stops working, a waiting one takes its place', 'multi_spares')
         rule(box)
-        self.multi_age_h = self._field(box, 'Fresh start after', str(self.cfg.get('multi_age_h', 0)),
-                                       'Hours before an alt is closed and started again, 0 for never')
+        self.multi_age_h = self._field(box, 'Restart Alts Every', str(self.cfg.get('multi_age_h', 0)),
+                                       'Hours before an alt restarts. 0 = never')
         rule(box)
-        self.multi_lowcpu = self._toggle(box, 'Low CPU priority', 'Windows gives your main account the CPU first',
+        self.multi_lowcpu = self._toggle(box, 'Main Account First', 'Main account gets CPU power before alts',
                                          'multi_lowcpu')
         rule(box)
         self.multi_afk = tk.BooleanVar(value=self.cfg.get('multi_afk', True))
-        _, text = self._row(box, 'Anti-AFK', 'A short action in each alt window now and then',
+        _, text = self._row(box, 'Anti-AFK', 'Moves each alt now and then. Stops Roblox kicking it for idling',
                             lambda r: Check(r, self.multi_afk))
         line = tk.Frame(self._when(text, self.multi_afk), bg=PANEL)
         line.pack(fill='x', pady=(4, 0))
@@ -2046,30 +2091,29 @@ class App:
         self.multi_afk_action = tk.StringVar(value=act if act in multi_tools.ACTIONS else 'jump')
         Switch(line, self.multi_afk_action, (('jump', 'Jump'), ('ws', 'Walk'), ('zoom', 'Zoom')), w=56).pack(side='left')
         rule(box)
-        self.multi_trim = self._toggle(box, 'Trim RAM', 'Frees memory from alt windows using a lot of it', 'multi_trim')
+        self.multi_trim = self._toggle(box, 'Free Up Memory', 'Takes memory from heavy alts. Skips alts that are fishing', 'multi_trim')
         rule(box)
-        self._row(box, 'Tile windows', 'Puts the alt windows small, in a grid from the top left',
-                  lambda r: tk.Button(r, text='Tile', command=self._tile_alts, padx=12, **SMALL_BUTTON))
+        self._row(box, 'Arrange Windows', 'Lines up alt windows side by side',
+                  lambda r: tk.Button(r, text='Arrange', command=lambda: self._alt_do('tile_alts'), padx=12, **SMALL_BUTTON))
         rule(box)
-        self.multi_low = self._toggle(box, 'Low graphics', 'Low quality and 30 FPS for every Roblox opened after this, '
-                                      'your main account too', 'multi_low')
+        self.multi_low = self._toggle(box, 'Low Graphics', 'Low quality and 30 FPS, main account too. Restart Roblox after', 'multi_low')
         self.multi_low.trace_add('write', lambda *_: self._low_graphics())
 
         box = card(parent, fill='x', pady=(0, 12))
         self.multi_merchants = tk.BooleanVar(value=self.cfg.get('multi_merchants', True))
-        self._row(box, 'Merchants from alts', MERCHANTS_HINT, lambda r: Check(r, self.multi_merchants))
+        self._row(box, 'Merchant Notification', MERCHANTS_HINT, lambda r: Check(r, self.multi_merchants))
         rule(box)
-        self._row(box, 'Merchant fix', FIX_HINT, lambda r: tk.Button(
-            r, text='On / Off', command=self._merchant_fix_click, padx=12, **SMALL_BUTTON))
+        self._row(box, 'Missing Merchants Fix', FIX_HINT, lambda r: tk.Button(
+            r, text='Turn on or off', command=self._merchant_fix_click, padx=12, **SMALL_BUTTON))
 
         box = card(parent, fill='x')
-        tk.Label(box, text='Servers', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22, pady=(16, 8))
+        tk.Label(box, text='Account Servers', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22, pady=(16, 8))
         self.server_rows = tk.Frame(box, bg=PANEL)
         self.server_rows.pack(fill='x', padx=22, pady=(0, 12))
         self._reload_alts()
 
     def _reload_alts(self):
-        self.alts[:] = [dict(a, main=False) for a in multi_accounts.load()]    # in place: keep() reads this list
+        multi_accounts.refresh(self.alts)
         for w in self.alt_rows.winfo_children():
             w.destroy()
         self.alt_status = {}
@@ -2083,11 +2127,12 @@ class App:
                      anchor='w').pack(side='left', padx=(10, 0))
             tk.Button(line, text='Remove', command=lambda a=a: self._remove_alt(a), padx=10,
                       **SMALL_BUTTON).pack(side='right')
-            status = self.alt_status[str(a.get('user_id'))] = tk.Label(line, text='', bg=PANEL, fg=DIM, font=(UI, 9),
-                                                                        anchor='w')
+            fix = tk.Button(line, padx=10, **SMALL_BUTTON)
+            status = tk.Label(line, text='', bg=PANEL, fg=DIM, font=(UI, 9), anchor='w', justify='left', wraplength=300)
             status.pack(side='left', fill='x', expand=True, padx=(10, 0))
+            self.alt_status[str(a.get('user_id'))] = status, fix
         if not self.alts:
-            tk.Label(self.alt_rows, text='No alts yet: add one with its .ROBLOSECURITY cookie, or import them',
+            tk.Label(self.alt_rows, text='No alts yet. Add an account that is not the main one',
                      bg=PANEL, fg=MUTED, font=(UI, 10), anchor='w').pack(fill='x', pady=6)
         self._tick_alts()
 
@@ -2099,50 +2144,79 @@ class App:
         if self.tab.get() != 'accounts':
             return
         try:
-            rows = multi_scope.servers()
-            where = {n: r for r in rows for n in r['accounts']}
-            for a in self.alts:
-                s = where.get(a.get('name')) or {}
-                parts = ('Running' if str(a.get('user_id')) in multi_accounts.RUN else 'Stopped',
-                         (s.get('server') or '')[:8], pretty(s['biome']) if s.get('biome') else '')
-                self.alt_status[str(a.get('user_id'))].configure(text='   '.join(p for p in parts if p))
+            from webui import live_accounts
+            got = live_accounts.live(self)
+            rows = got['acc_servers']
+            for r in got['acc_rows']:
+                status, fix = self.alt_status[r['id']]
+                status.configure(text='   '.join(p for p in (r['say'], r['fish'], r['biome']) if p),
+                                 fg=BAD if r['tone'] == 'bad' else DIM)
+                if getattr(fix, 'does', '') == r['fix']:
+                    continue
+                fix.does = r['fix']
+                if r['fix'] in ALT_FIXES:
+                    fix.configure(text=ALT_FIXES[r['fix']], command=lambda r=r: self._fix_alt(r))
+                    fix.pack(side='right', padx=(0, 8), before=status)
+                else:
+                    fix.pack_forget()
             for w in self.server_rows.winfo_children():
                 w.destroy()
             for r in rows:
                 line = tk.Frame(self.server_rows, bg=PANEL)
                 line.pack(fill='x', pady=3)
-                tk.Label(line, text=r['server'][:8], bg=PANEL, fg=DIM, font=(MONO, 9), width=10,
+                tk.Label(line, text=r['server'], bg=PANEL, fg=DIM, font=(MONO, 9), width=10,
                          anchor='w').pack(side='left')
-                tk.Label(line, text=pretty(r['biome']) if r['biome'] else 'Biome not seen yet', bg=PANEL, fg=TEXT,
+                tk.Label(line, text=r['biome'] or 'Biome unknown', bg=PANEL, fg=TEXT,
                          font=(UI, 10), width=18, anchor='w').pack(side='left')
-                tk.Label(line, text=', '.join(r['accounts']), bg=PANEL, fg=DIM, font=(UI, 9),
+                tk.Label(line, text=r['accounts'], bg=PANEL, fg=DIM, font=(UI, 9),
                          anchor='w').pack(side='left', fill='x', expand=True)
             if not rows:
-                tk.Label(self.server_rows, text='No alt in a server yet', bg=PANEL, fg=MUTED, font=(UI, 10),
+                tk.Label(self.server_rows, text='No account is in a server yet', bg=PANEL, fg=MUTED, font=(UI, 10),
                          anchor='w').pack(fill='x', pady=6)
         except tk.TclError:
             return
         self._alts_job = self.root.after(2000, self._tick_alts)
 
-    def _alt_on(self, a, on):
-        a['on'] = bool(on)
+    def _alt_do(self, name, **args):
+        """The web page's button of that name, for this window."""
+        from webui import server
         try:
-            multi_accounts.save(self.alts)
-        except OSError as e:
-            self.notice('Could not save: %s' % e, BAD)
+            return server.ACTIONS[name](self, args)
+        except (OSError, ValueError) as e:
+            self.notice(str(e), BAD, 5000)
+
+    def _alt_on(self, a, on):
+        self.root.after_idle(lambda: self._alt_do('alt_on', user_id=str(a.get('user_id')), on=bool(on)))
+
+    def _fix_alt(self, r):
+        if r['fix'] == 'signin':
+            self._add_alt()                 # the same account's cookie again replaces the old one
+        elif r['fix'] == 'link':
+            link = simpledialog.askstring(TITLE, "%s's private server link. Leave empty to use the main one" % r['name'], parent=self.root)
+            if link is not None:
+                self._alt_do('alt_link', user_id=r['id'], link=link.strip())
+        elif r['fix'] == 'browser':
+            self._alt_do('web_browser', user_id=r['id'])
+        elif r['fix'] == 'close':
+            if warn.sure('Close Roblox', 'Close every Roblox on this PC, main account included? MMacro then '
+                                         'opens the alts again, and the main one if Auto Reconnect is on.', self.root):
+                self._alt_do('win_multi_fix', close=True)
+        elif r['fix'] == 'resume':
+            self._alt_do('launch_pause', on=False)
+        else:
+            self._alt_do('admin_start', ids=[r['id']])
 
     def _remove_alt(self, a):
-        if messagebox.askyesno('Remove alt', 'Remove %s? Its saved sign-in is deleted.' % a.get('name'),
-                               parent=self.root):
-            multi_accounts.remove(a.get('user_id'))
-            self._reload_alts()
+        if warn.sure('Remove alt', 'Remove %s from MMacro? Signing in again is needed to use it later. A backup is '
+                                   'saved first.' % a.get('name'), self.root):
+            self._alt_do('remove_alt', user_id=str(a.get('user_id')))
 
     def _add_alt(self):
         top = tk.Toplevel(self.root, bg=BG)
         top.after(30, lambda: dark_title(top))
-        top.title('Add an alt')
+        top.title('Add Alt')
         top.transient(self.root)
-        tk.Label(top, text="Paste the alt's .ROBLOSECURITY cookie. It is saved locked to this Windows user", bg=BG,
+        tk.Label(top, text="Paste the alt's .ROBLOSECURITY cookie. Saved locked to this Windows user", bg=BG,
                  fg=DIM, font=(UI, 9), wraplength=420, justify='left').pack(fill='x', padx=16, pady=(14, 6))
         cookie = tk.StringVar()
         box = entry(top, cookie, show='•', font=(MONO, 9), width=48)
@@ -2161,7 +2235,8 @@ class App:
                 add.configure(state='normal')
                 return
             top.destroy()
-            self._reload_alts()
+            from webui import actions_macro
+            actions_macro.added(self, str(got.get('user_id')))
             self.notice('Added %s' % got.get('name'), GOOD)
 
         def go():
@@ -2182,18 +2257,14 @@ class App:
         box.bind('<Return>', lambda e: go())
 
     def _import_alts(self):
-        def run():
-            try:
-                n = multi_accounts.import_ram()
-                self._set(call=self._reload_alts, ok='Imported %d alt%s' % (n, '' if n == 1 else 's'))
-            except (OSError, ValueError) as e:
-                self._set(toast=str(e))
-        threading.Thread(target=run, daemon=True).start()
+        self._alt_do('admin_import', cookies=True)
 
     _alt_lock = threading.Lock()
 
     def alt_news(self, line):
         """Alt starts, restarts, kicks and limits: one post per ALT_BURST_S, the same line at most every ALT_REPEAT_S."""
+        if line.endswith((multi_accounts.OPEN_AS_MAIN, 'Waiting for your main account to open')):
+            return                                  # no problem: the page shows it
         now = time.monotonic()
         with self._alt_lock:
             seen = self.__dict__.setdefault('_alt_seen', {})
@@ -2209,7 +2280,7 @@ class App:
             with self._alt_lock:
                 got, self._alt_lines = self._alt_lines, []
             ok = all(m.startswith('Starting ') for m in got)
-            post_event(self.url, 'Alts started' if ok else 'Alt accounts', '\n'.join(got)[:4000],
+            post_event(self.url, 'Alts started' if ok else 'Problem with an alt', '\n'.join(got)[:4000],
                        EMBED_GOOD if ok else EMBED_BAD, 'Accounts')
         timer = threading.Timer(ALT_BURST_S, flush)
         timer.daemon = True
@@ -2220,7 +2291,7 @@ class App:
 
     def _tile_alts(self):
         if not multi_tools.tile(self._alt_pids()):
-            self.notice('No alt window open', DIM)
+            self.notice('No alts are open', DIM)
 
     def _merchant_fix(self, on=None):
         """Flips it (or sets `on`). Raises OSError when Windows won't allow it."""
@@ -2236,9 +2307,9 @@ class App:
     def _merchant_fix_click(self):
         try:
             on = self._merchant_fix()
-            self.notice('Merchant fix %s for Roblox opened after this' % ('on' if on else 'off'), GOOD)
+            self.notice('Missing Merchants Fix is %s. Works from the next time Roblox opens' % ('on' if on else 'off'), GOOD)
         except OSError as e:
-            self.notice('Merchant fix not changed: %s' % e, BAD)
+            self.notice('Could not change Missing Merchants Fix: %s' % e, BAD)
 
     def _low_graphics(self):
         try:
@@ -2247,24 +2318,24 @@ class App:
             self.notice('Could not change graphics: %s' % e, BAD)
 
     def start_alts(self):
-        """Alts next to the main account until the run ends; they keep running after it."""
+        """Alts next to the main account until the run ends; they keep running after it unless multi_stop is 'close'."""
         multi_accounts.hold_mutex()
         halt = self.multi_halt = threading.Event()
         say = lambda m: note('multi', m)
-        jobs = [(multi_accounts.keep, (self.alts, self.server_link, halt.is_set,
+        multi_accounts.fresh(say)
+        jobs = [(multi_accounts.keep, (self.alts, self.server_link if game.deeplink(self.server_link) else '', halt.is_set,
                                        lambda m: say(m) or self.alt_news(m), whole(self.multi_limit.get(), 4),
                                        max(2, whole(self.multi_stagger.get(), 8)), bool(self.multi_spares.get()),
                                        whole(self.multi_age_h.get(), 0), multi_admin.exempt_ids,
-                                       lambda: multi_accounts.log_user(getattr(self.watch, 'path', None)))),
+                                       multi_accounts.main_now,
+                                       lambda: self.reconnect_on or not game.roblox_gone())),
                 (self._scope, (halt,))]
-        if self.multi_afk.get():
-            # alts are poked while the main loop naps; Auto fishing never naps, so it hands them a turn between fish
-            jobs.append((multi_tools.anti_afk, (self._alt_pids, halt, say, 60 * max(1, whole(self.multi_afk_min.get(), 10)),
-                                                self.multi_afk_action.get(), lambda: self.running and not self.resting)))
-        if self.multi_trim.get():
-            jobs.append((multi_tools.trim_loop, (self._alt_pids, halt, 15, 1024, say)))
-        if self.multi_lowcpu.get():
-            jobs.append((multi_tools.low_cpu_loop, (lambda: list(multi_accounts.RUN.values()), halt)))
+        # each loop reads its own switch, so turning one on or off counts at once
+        # alts are poked while the main loop naps; Auto fishing never naps, so it hands them a turn between fish
+        jobs.append((multi_tools.anti_afk, (self._alt_pids, halt, say, 60 * max(1, whole(self.multi_afk_min.get(), 10)),
+                                            self.multi_afk_action.get(), lambda: self.running and not self.resting)))
+        jobs.append((multi_tools.trim_loop, (self._alt_pids, halt, 15, 1024, say)))
+        jobs.append((multi_tools.low_cpu_loop, (lambda: list(multi_accounts.RUN.values()), halt)))
         for m in MULTI_PLUGINS:                     # multi_<part>.jobs(app, halt, say): [(thread body, args)]
             try:
                 jobs += m.jobs(self, halt, say)
@@ -2306,10 +2377,8 @@ class App:
             return
         if name == MAIN_NAME:
             return
-        if kind == 'merchant':
-            need = BOSS_BIOMES.get(data)
-            if not self.multi_merchants.get() or need and not rune_biome(row.get('biome') or '', {need}):
-                return
+        if kind == 'merchant' and not self.multi_merchants.get():
+            return
         if not multi_scope.allow(kind, data, server):
             return
         note('multi', 'alt_%s name="%s" server=%s' % (kind, data, (server or '')[:8]))
@@ -2349,13 +2418,13 @@ class App:
         recent.pack(side='right', fill='y')
         auto = tk.Frame(row, bg=PANEL, highlightthickness=1, highlightbackground=EDGE)
         auto.pack(side='left', fill='both', expand=True, padx=(0, 12))
-        tk.Label(auto, text='Automation', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22,
+        tk.Label(auto, text='Quick Switches', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22,
                                                                                             pady=(16, 8))
         grid = tk.Frame(auto, bg=PANEL)
         grid.pack(fill='x', padx=16, pady=(0, 16))
-        quick = (('Anti-AFK', self.anti_afk), ('Aura clips', self.clip_on), ('Keep aura on', self.equip_on),
-                 ('Reconnect', self.auto_reconnect), ('Auto SC + BR', self.auto_items), ('Auto pop', self.pop_on),
-                 ('Fishing', self.fish_on), ('Merchant buying', self.collect_on), ('Eden detector', self.eden_on))
+        quick = (('Anti-AFK', self.anti_afk), ('Clip Rare Auras', self.clip_on), ('Auto Equip Aura', self.equip_on),
+                 ('Auto Reconnect', self.auto_reconnect), ('Auto SC + BR', self.auto_items), ('Auto Potions', self.pop_on),
+                 ('Auto Fishing', self.fish_on), ('Auto Merchant Buying', self.collect_on), ('Eden Detector', self.eden_on))
         for n, (label, var) in enumerate(quick):
             cell = tk.Frame(grid, bg=SUNK, highlightthickness=1, highlightbackground=EDGE)
             cell.grid(row=n // 3, column=n % 3, sticky='ew', padx=4, pady=4)
@@ -2364,7 +2433,7 @@ class App:
             Check(cell, var, side=18).pack(side='right', padx=(0, 10))
         for c in range(3):
             grid.columnconfigure(c, weight=1, uniform='q')
-        tk.Label(recent, text='Recent biomes', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22,
+        tk.Label(recent, text='Recent Biomes', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22,
                                                                                                  pady=(16, 4))
         self.recent_box = tk.Frame(recent, bg=PANEL)
         self.recent_box.pack(fill='x', padx=22, pady=(0, 14))
@@ -2374,7 +2443,7 @@ class App:
         line.pack(fill='x', padx=22, pady=14)
         self.dash_hook = tk.Label(line, bg=PANEL, fg=DIM, font=(UI, 10), anchor='w')
         self.dash_hook.pack(side='left')
-        tk.Button(line, text='Calibrate', command=self.calibrate, padx=12, **SMALL_BUTTON).pack(side='right')
+        tk.Button(line, text='Set buttons', command=self.calibrate, padx=12, **SMALL_BUTTON).pack(side='right')
         tk.Button(line, text='Send a test', command=self.send_test, padx=12, **SMALL_BUTTON).pack(side='right',
                                                                                               padx=(0, 8))
         self.biome_at = 0.0
@@ -2398,13 +2467,17 @@ class App:
             self.dash_state.configure(text=text[:1].upper() + text[1:] if text else '')
             if self.multi_on.get():
                 n = len(multi_accounts.RUN)
-                self.dash_alts.configure(text='%d alt%s running' % (n, '' if n == 1 else 's'))
+                self.dash_alts.configure(text='%d alt%s open' % (n, '' if n == 1 else 's'))
                 self.dash_alts.pack(fill='x', pady=(2, 0))
             else:
                 self.dash_alts.pack_forget()
             hook = clean_url(self.webhook.get()).startswith('https://')
-            self.dash_hook.configure(text='Discord webhook set' if hook else 'No Discord webhook yet: add it in '
-                                     'Discord and server', fg=DIM if hook else MUTED)
+            live = multi_hooks.health(self.webhook.get(), 60 if self.hook_state.winfo_viewable() else 600)
+            bad = live['state'] == 'bad'
+            self.hook_state.configure(text=live['text'], fg=BAD if bad else DIM)
+            self.dash_hook.configure(text='Discord webhook does not work. Check it in Discord and Server' if hook and bad else
+                                     'Discord webhook added' if hook else 'No Discord webhook yet. Add it in Discord '
+                                                                        'and Server', fg=BAD if hook and bad else DIM if hook else MUTED)
         except tk.TclError:
             return
         self.root.after(1000, self._tick_dash)
@@ -2450,10 +2523,10 @@ class App:
     def send_test(self):
         url = clean_url(self.webhook.get())
         if not url.startswith('https://'):
-            self.notice('Add your Discord webhook first (Discord and server)', BAD, 4000)
+            self.notice('Add a Discord webhook first, in Discord and Server', BAD, 4000)
             return
         self.notice('Sending a test...', DIM, 2000)
-        post_event(url, 'Test from MMacro', 'Your webhook works', EMBED_GOOD,
+        post_event(url, 'Test from MMacro', 'Webhook works', EMBED_GOOD,
                    on_error=lambda m: self._set(toast=m), on_ok=lambda: self._set(ok='Test sent to Discord'))
 
     # ---- biome counts
@@ -2461,7 +2534,7 @@ class App:
         box = card(parent, fill='x')
         head = tk.Frame(box, bg=PANEL)
         head.pack(fill='x', padx=22, pady=(16, 8))
-        tk.Label(head, text='Seen', bg=PANEL, fg=TEXT, font=(UIB, 10)).pack(side='left')
+        tk.Label(head, text='Biomes Seen', bg=PANEL, fg=TEXT, font=(UIB, 10)).pack(side='left')
         self.biome_total = tk.Label(head, bg=PANEL, fg=TEXT, font=(MONO, 18))
         self.biome_total.pack(side='right')
         self.biome_rows = tk.Frame(box, bg=PANEL)
@@ -2496,26 +2569,25 @@ class App:
 
     def _fishing_card(self, parent):
         box = card(parent, fill='x', padx=16, pady=10)
-        self.fish_on = self._toggle(box, 'Auto fishing', 'Walks to the ocean and fishes', 'fish_on')
+        self.fish_on = self._toggle(box, 'Auto Fishing', 'Walks to the ocean and catches fish', 'fish_on')
         rule(box)
-        self.fish_vip = self._toggle(box, 'VIP', 'Untick if you don\'t own the VIP pass (VIP+ alone walks at normal speed)', 'fish_vip')
+        self.fish_vip = self._toggle(box, 'VIP', 'For the VIP game pass: faster walks. Keep off without it. VIP+ alone does not count', 'fish_vip')
         rule(box)
-        self.walk_abyssal = self._toggle(box, 'Abyssal for walks',
-                                         'Wears Abyssal Hunter for the walks to Stella, Lime and Jake, then takes it off (VIP only)',
+        self.walk_abyssal = self._toggle(box, 'Abyssal Hunter Walks', 'Worn for walks to Stella, Lime, Jake and the obby. All but the obby need VIP',
                                          'walk_abyssal')
         rule(box)
         self.fish_sell, every = tk.StringVar(value=str(self.cfg.get('fish_sell', 0))), []
-        self._row(box, 'Sell every', 'Fish caught before selling and 0 turns it off (off with Full bag check)',
+        self._row(box, 'Sell After', 'Fish caught before selling. 0 = off. Not used with Sell When Bag Is Full',
                   lambda r: every.append(entry(r, self.fish_sell, width=6, justify='center', font=(MONO, 12),
                                                disabledbackground=PANEL, disabledforeground=DIM)) or every[0], ipady=6)
         rule(box)
-        self.fish_sell_all = self._toggle(box, 'Sell all', 'Sells every fish in your bag', 'fish_sell_all')
+        self.fish_sell_all = self._toggle(box, 'Sell All Fish', 'Sells every fish in the bag', 'fish_sell_all')
         rule(box)
-        self.fish_full_check = self._toggle(box, 'Full bag check', 'Sells when the game says your bag is full', 'fish_full_check')
+        self.fish_full_check = self._toggle(box, 'Sell When Bag Is Full', '', 'fish_full_check')
         rule(box)
         self.fish_sell_amount = tk.StringVar(value=str(self.cfg.get('fish_sell_amount', 10)))
         amount = []
-        self._row(box, 'Sell amount', 'Kinds of fish sold when Sell all is off',
+        self._row(box, 'Types of Fish to Sell', 'Different fish sold each time. Not used with Sell All Fish',
                   lambda r: amount.append(entry(r, self.fish_sell_amount, width=6, justify='center', font=(MONO, 12),
                                                 disabledbackground=PANEL, disabledforeground=DIM)) or amount[0], ipady=6)
         lock = lambda *_: amount[0].configure(state='disabled' if self.fish_sell_all.get() else 'normal')
@@ -2655,15 +2727,15 @@ class App:
 
     def _merchant_card(self, parent):
         box = card(parent, fill='x', padx=16, pady=10)
-        self.merchant_on = self._toggle(box, 'Merchant detection', 'Tells you when a merchant or the boss shows up', 'merchant_on')
+        self.merchant_on = self._toggle(box, 'Merchant Detection', 'Discord message when a merchant arrives', 'merchant_on')
         self.block_on = bool(self.merchant_on.get())
         self.merchant_on.trace_add('write', self._merchant_toggled)
         rule(box)
-        self.collect_on = self._toggle(box, 'Auto merchant collection', 'Teleports to merchants and buys the items below', 'collect_on')
+        self.collect_on = self._toggle(box, 'Auto Merchant Buying', 'Teleports to the merchant and buys items below', 'collect_on')
         rule(box)
         row = tk.Frame(box, bg=PANEL)
         row.pack(fill='x', padx=22, pady=(10, 4))
-        tk.Label(row, text='Teleport to', bg=PANEL, fg=TEXT, font=(UIB, 10)).pack(side='left')
+        tk.Label(row, text='Buy From', bg=PANEL, fg=TEXT, font=(UIB, 10)).pack(side='left')
         names = ['Jester', 'Mari']                  # Rin: detected and posted, never collected
         picked = self.cfg.get('collect_merchants', names)
         picked = picked if isinstance(picked, list) else names
@@ -2677,10 +2749,10 @@ class App:
         rule(box)
         head = tk.Frame(box, bg=PANEL)
         head.pack(fill='x', padx=22, pady=(10, 0))
-        tk.Label(head, text='Items to buy', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(side='left')
+        tk.Label(head, text='Items to Buy', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(side='left')
         self.buy_count = tk.Label(head, text='', bg=PANEL, fg=ACCENT, font=(UIB, 9))
         self.buy_count.pack(side='right')
-        tk.Label(box, text='Leave Amount empty to buy all they have', bg=PANEL, fg=DIM, font=(UI, 8), anchor='w', justify='left',
+        tk.Label(box, text='Empty Amount buys all they have', bg=PANEL, fg=DIM, font=(UI, 8), anchor='w', justify='left',
                  wraplength=380).pack(fill='x', padx=22, pady=(2, 6))
         tabs = tk.Frame(box, bg=PANEL)
         tabs.pack(fill='x', padx=22, pady=(0, 6))
@@ -2833,14 +2905,16 @@ class App:
 
     def _biome_card(self, parent):
         box = card(parent, fill='x', padx=16, pady=(0, 10))
-        tk.Label(box, text='Discord webhook', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22, pady=(10, 3))
+        tk.Label(box, text='Discord Webhook', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22, pady=(10, 3))
         self.webhook = tk.StringVar(value=self.cfg.get('webhook_url', ''))
         entry(box, self.webhook, show='•', font=(MONO, 9)).pack(fill='x', padx=22, ipady=6)
-        tk.Label(box, text='Gets biome and Eden pings', bg=PANEL, fg=DIM, font=(UI, 8), anchor='w').pack(fill='x', padx=22, pady=(4, 8))
-        tk.Label(box, text='Private server link', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22, pady=(0, 4))
+        tk.Label(box, text='Sends biomes, merchants and Eden to this channel, with the server link', bg=PANEL, fg=DIM, font=(UI, 8), anchor='w').pack(fill='x', padx=22, pady=(4, 0))
+        self.hook_state = tk.Label(box, bg=PANEL, fg=DIM, font=(UI, 8), anchor='w')
+        self.hook_state.pack(fill='x', padx=22, pady=(0, 8))
+        tk.Label(box, text='Private Server Link', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22, pady=(0, 4))
         self.server = tk.StringVar(value=self.cfg.get('private_server', ''))
         entry(box, self.server, font=(MONO, 9)).pack(fill='x', padx=22, ipady=6)
-        tk.Label(box, text='Used for reconnects and biome pings', bg=PANEL, fg=DIM, font=(UI, 8),
+        tk.Label(box, text='Used to rejoin after a disconnect. Sent with every biome', bg=PANEL, fg=DIM, font=(UI, 8),
                  anchor='w').pack(fill='x', padx=22, pady=(4, 8))
         tk.Frame(box, bg=PANEL, height=4).pack()
 
@@ -2860,7 +2934,7 @@ class App:
                     self.pc_speed, self.rejoin_browser, self.eden_on, self.eden_path, self.eden_record,
                     self.eden_ping, self.fish_on, self.fish_vip, self.walk_abyssal, self.fish_sell, self.fish_sell_all, self.fish_full_check, self.fish_sell_amount, self.collect_on, self.clip_on, self.clip_from,
                     self.clip_quality, self.clip_key_on, self.clip_keys, self.equip_on, self.equip_name,
-                    self.craft_hp, self.craft_on, self.craft_names, self.craft_every, self.craft_readd, self.memory_on, self.fischl_on,
+                    self.craft_hp, self.craft_on, self.craft_names, self.craft_every, self.craft_readd, self.memory_on, self.fischl_on, self.dailyq_on, self.bless_on,
                     self.quest_on, *self.quest_kinds.values(), self.quest_dismiss, self.quest_skip, self.hunt_aura,
                     self.chalice_on, *self.chalice_pick.values(),
                     self.multi_on, self.multi_limit, self.multi_afk, self.multi_afk_min, self.multi_afk_action,
@@ -2894,6 +2968,8 @@ class App:
                                 'craft_readd': bool(self.craft_readd.get()),
                                 'memory_on': bool(self.memory_on.get()),
                                 'fischl_on': bool(self.fischl_on.get()),
+                                'dailyq_on': bool(self.dailyq_on.get()),
+                                'bless_on': bool(self.bless_on.get()),
                                 'quest_on': bool(self.quest_on.get()),
                                 'quest_kinds': [k for k, v in self.quest_kinds.items() if v.get()],
                                 'quest_dismiss': bool(self.quest_dismiss.get()),
@@ -2942,11 +3018,10 @@ class App:
     def _next_quality(self):
         names = list(clipper.HEIGHTS)
         q = names[(names.index(self.clip_quality.get()) + 1) % len(names)]
-        if clipper.HEIGHTS[q] > 1080 and not messagebox.askokcancel(
-                'Clip quality', 'Clips above 1080p can use a lot more of your PC: up to 2 GB of memory at 4K and more '
-                'CPU, which can slow Roblox and the macro down on weaker PCs.\n\nThey are never bigger than your Roblox '
-                'window, so this only helps on a 1440p or 4K screen.\n\nUse %s?' % q, icon='warning',
-                parent=self.root):
+        if clipper.HEIGHTS[q] > 1080 and not warn.sure(
+                'Clip Quality', 'Clips above 1080p can slow Roblox and MMacro on weaker PCs. At 4K they use '
+                                'up to 2 GB of memory.\n\nOnly helps with a 1440p or 4K screen.\n\nUse '
+                                '%s?' % q, self.root):
             q = names[0]
         self.clip_quality.set(q)
 
@@ -2958,11 +3033,11 @@ class App:
         """Turn what was typed into a real aura name (typos, partial, any case)."""
         typed = self.equip_name.get().strip()
         if not typed:
-            self.equip_hint.configure(text='Type an aura', fg=DIM)
+            self.equip_hint.configure(text='Type an aura name', fg=DIM)
             return None
         name = equip.resolve(typed)
         if name is None:
-            self.equip_hint.configure(text='No aura found so type more of its name', fg=BAD)
+            self.equip_hint.configure(text='No aura found. Type more of its name', fg=BAD)
             return None
         if name != typed:
             self.equip_name.set(name)
@@ -2976,14 +3051,14 @@ class App:
         if getattr(self, '_capturing', False):
             return
         if self.running:                        # would catch our own keys
-            messagebox.showinfo('Clip key', 'Stop the macro first, then set the clip key.', parent=self.root)
+            messagebox.showinfo('Clip key', 'Stop MMacro first, then set the clip key.', parent=self.root)
             return
         self._capturing, before = True, self.clip_keys.get()
         self.clip_key_button.configure(textvariable='', text='press it now...')
 
         def wait():
             got = clipper.capture_keys()
-            self.root.after(0, lambda: done(got))
+            self._set(call=lambda: done(got))
 
         def done(got):
             self._capturing = False
@@ -3066,7 +3141,7 @@ class App:
             if game.find_roblox_window() is None:
                 raise RuntimeError('no Roblox window')
         except Exception:
-            messagebox.showinfo(TITLE, 'Open Roblox first, then calibrate.')
+            messagebox.showinfo(TITLE, 'Open Roblox first, then set the buttons.')
             return
         if self._cal_window is not None and self._cal_window.winfo_exists():
             self._cal_window.lift()
@@ -3081,14 +3156,10 @@ class App:
         size = game.window_size()
         if gui.stored(*size):
             name = gui.NAMES.get(size, 'a common size')
-            text = ('Your Roblox window is %s (%dx%d). MMacro knows every button exactly at this size, so they '
-                    'already work.' % ((name,) + size))
+            text = ('Roblox window is %s (%dx%d). MMacro already knows every button spot at this size.' % ((name,) + size))
         else:
-            text = ('Your Roblox window is %dx%d, a size MMacro scales its buttons to, so a click could miss. A '
-                    'windowed Roblox is resized to 1080p (768p on a smaller monitor) when the macro starts.' % size)
-        return messagebox.askyesno('Calibrate', 'Highly suggested to use the preset calibrations.\n\n%s\n\n'
-                                   'Are you sure you want to calibrate?' % text, icon='warning', default='no',
-                                   parent=self.root)
+            text = ('Roblox window is %dx%d. MMacro works out the button spots at this size, so a click could miss. If Roblox is not fullscreen, MMacro changes its size when it starts.' % size)
+        return warn.sure('Set buttons', 'Most players should not change this.\n\n%s\n\nSet the buttons yourself anyway?' % text, self.root)
 
     # ----------------------------------------------------------- biome alerts
     def start_biomes(self, url):
@@ -3096,7 +3167,7 @@ class App:
             return
         if not (url.startswith('https://') or self.merchant_detect or self.clipper or self.equip_aura
                 or self.selector_biome or self.pop_biomes or self.use_items     # needs the biome
-                or self.quest_on.get() or self.chalice_on.get()                # also Resonance quests, Chalice
+                or self.quest_on.get() or self.chalice_on.get() or self.bless_on.get()     # Resonance, Chalice, blessing
                 or game.load_settings().get('bot_on') is True):                # the Discord bot's alerts
             return
         self.biome_stop = threading.Event()
@@ -3106,7 +3177,7 @@ class App:
         cfg = game.load_settings()
         stop = self.biome_stop
         failed = None
-        post_event(url, 'Macro started', '', EMBED_GOOD)
+        post_event(url, 'MMacro started', '', EMBED_GOOD)
         self._set(biome=('watching', GOOD))
         try:
             watcher = BiomeWatcher(float(cfg.get('cooldown_seconds') or 300))
@@ -3121,9 +3192,9 @@ class App:
             failed = '%s: %s' % (type(e).__name__, e)
         finally:
             if failed:
-                post_event(url, 'Biome detection stopped', '`%s`' % failed, EMBED_BAD, 'Biome')
+                post_event(url, 'Biomes are not being detected', '`%s`' % failed, EMBED_BAD, 'Biome')
             else:
-                post_event(url, 'Macro stopped', getattr(self, 'stop_why', '') or '')
+                post_event(url, 'MMacro stopped', getattr(self, 'stop_why', '') or '')
             if self.biome_stop is stop:
                 self.biome_stop = None
             self._set(biome=(failed, BAD) if failed else ('', DIM))
@@ -3134,13 +3205,6 @@ class App:
             return
         posted = self._merchant_posted
         if time.time() - posted.get(merchant, 0.0) <= MERCHANT_REPEAT_S:
-            return
-        need = BOSS_BIOMES.get(merchant)
-        if need and not (self.biome_now and rune_biome(self.biome_now, {need})):
-            if time.monotonic() > self._boss_seen.get(merchant, -1e9):
-                note('merchant', 'boss_held name="%s" reason=%s needs="%s"' % (
-                    merchant, 'wrong_biome' if self.biome_now else 'biome_unread', pretty(need)))
-            self._boss_seen[merchant] = time.monotonic() + (BOSS_EARLY_S if self.biome_now else BOSS_UNREAD_S)
             return
         posted[merchant] = time.time()
         note('merchant', 'merchant_arrived name="%s" via="%s"' % (merchant, how))
@@ -3171,7 +3235,7 @@ class App:
                         ' locked=[%s]' % ','.join(bad) if bad else ''))
                     said = True
                 if not posted and self.running and self.merchant_detect:
-                    post_event(self.url, 'Merchant detection is not working', CACHE_UNREADABLE, EMBED_BAD, 'Merchant')
+                    post_event(self.url, 'Merchant Detection is not working', CACHE_UNREADABLE, EMBED_BAD, 'Merchant')
                     posted = True
             time.sleep(2)
 
@@ -3261,10 +3325,6 @@ class App:
             note('biome', 'biome_start biome="%s"' % pretty(name))
             self.biome_at = time.time()
             self.pop_biome_changed(name)
-            for boss, until in list(self._boss_seen.items()):
-                if time.monotonic() <= until and rune_biome(name, {BOSS_BIOMES[boss]}):
-                    self.merchant_arrived(boss, 'before %s' % pretty(name))
-            self._boss_seen.clear()
             append_history(name)
             server = self.server_link or game.load_settings().get('private_server', '')
             times = (time.time() - self.run_wall, time.monotonic() - self.joined_at) if self.running else (None, None)
@@ -3335,7 +3395,7 @@ class App:
     def _key_notice(self, kw):
         if kw.get('action') == 'start':
             if self.running and game.ABORT:
-                self.notice('MMacro: stopping - starts again right after', DIM)
+                self.notice('MMacro: stopping, then starting again', DIM)
             elif self.running:
                 self.notice('MMacro is already running  (F2 stops it)', ACCENT)
             else:
@@ -3362,7 +3422,7 @@ class App:
             self._fill_recent()
         if kw.get('action') == 'start' and self.running and game.ABORT:
             self.start_again = True                         # F1 while still stopping: start again after
-            self.phase('stopping - starting again after it', DIM)
+            self.phase('stopping, then starting again', DIM)
         elif kw.get('action') == 'start' and not self.running:
             self.phase('starting', GOOD)
             self.start()
@@ -3385,7 +3445,7 @@ class App:
             kw['call']()
 
     def check_update(self):
-        if not getattr(sys, 'frozen', False):
+        if not getattr(sys, 'frozen', False) and not os.environ.get('APPIMAGE'):      # the exe and the Linux one-file build
             return
 
         def run():
@@ -3415,7 +3475,7 @@ class App:
                                    'Open the download page?' % (tag.lstrip('v'), why), parent=self.root):
                 webbrowser.open(RELEASE_PAGE)
             return
-        if not messagebox.askyesno(TITLE, 'MMacro %s is out (you have %s).\n\nUpdate now? It restarts by itself.'
+        if not messagebox.askyesno(TITLE, 'MMacro %s is out (running %s).\n\nUpdate now? It restarts by itself.'
                                    % (tag.lstrip('v'), VERSION), parent=self.root):
             return
         self.updating = True
@@ -3443,48 +3503,53 @@ class App:
     def start(self):
         if self.running or self.updating:
             return
+        if 'discord_bot' in sys.modules:
+            sys.modules['discord_bot']._run['paused'] = 0       # any Start ends a Discord pause
         if self.bg_outer():
             self._bg_start()
             return
         self.ran = True
         self.started_at, self.stop_why, self.gave_up = time.perf_counter(), '', ''
+        self.close_after = False
         self.server_link = game.tidy_link(self.server.get())
         self.server.set(self.server_link)
         self.reconnect_on = bool(self.auto_reconnect.get())
         self.idle_only = self.idle_now()
         self.played = False
-        self.br_used, self.br_try = {}, {}
+        self.br_used, self.br_retry, self.items_held = None, False, False
         self.browser_rejoin = bool(self.rejoin_browser.get())
         self.speed = speed_of(self.pc_speed.get())
         if self.reconnect_on and not game.deeplink(self.server_link):
-            self.phase('auto reconnect needs a private server link', BAD)
-            self.refused('auto reconnect is on - paste a Roblox private server link in Discord and server')
+            self.phase('Auto Reconnect needs a private server link', BAD)
+            self.refused('Auto Reconnect needs a private server link. Paste it in Discord and Server, or turn '
+                         'Auto Reconnect off.')
             return
-        if self.multi_on.get() and any(a.get('on') for a in self.alts) and not game.deeplink(self.server_link):
-            self.phase('multi-account mode needs a private server link', BAD)
-            self.refused('multi-account mode is on - paste a Roblox private server link in Discord and server')
+        if self.multi_on.get() and not game.deeplink(self.server_link) \
+                and any(a.get('on') and not a.get('link') for a in self.alts):
+            self.phase('Alts need a private server link', BAD)
+            self.refused('Multi Macro needs a private server link. Paste one on the Accounts page, or give each '
+                         'alt its own.')
             return
         if game.roblox_elevated():
             self.phase('Roblox is running as administrator', BAD)
-            self.refused('Roblox is running as administrator, so Windows will not let the macro press keys or click '
-                         'in it.\n\nClose Roblox and open it normally (not with "Run as administrator", and with no '
-                         'compatibility setting that runs it as administrator), then press Start again.')
+            self.refused('Roblox is running as administrator, so Windows stops MMacro pressing keys or clicking '
+                         'in it.\n\nClose Roblox, open it normally (not with "Run as administrator"), then '
+                         'press Start again.')
             return
         if not shop.ocr_ok():
             self.phase('MMacro\'s files are broken', BAD)
-            self.refused('MMacro can\'t read the screen: some of its files are from different versions (an update '
+            self.refused('MMacro can\'t read the screen: some files are from different versions (an update '
                          'did not finish).\n\nClose MMacro, download it again and unzip it into a new, empty folder.')
             return
         self.merchant_detect = bool(self.merchant_on.get())
         if self.merchant_detect and not merchant_cache.cache_found():
-            self.phase('Roblox\'s cache was not found', BAD)
+            self.phase("Merchant Detection can't find a Roblox file", BAD)
             self.refused(STORE_ROBLOX)
             return
         self.collect = bool(self.collect_on.get())
         if self.collect and not self.merchant_detect:
-            self.phase('auto merchant collection needs merchant detection', BAD)
-            self.refused('auto merchant collection finds merchants through Roblox\'s cache - turn on Merchant detection on '
-                         'Discord and server')
+            self.phase('Auto Merchant Buying needs Merchant Detection', BAD)
+            self.refused('Auto Merchant Buying needs Merchant Detection. Turn it on in Merchants and Eden.')
             return
         self.wanted = self.wanted_items()
         self.collect_names = {n for n, v in self.collect_from.items() if v.get()}
@@ -3511,6 +3576,9 @@ class App:
         if self.fischl_on.get():                        # the next restock from last run holds
             self.fischl_due = time.monotonic() + memory_left(game.load_settings().get('fischl_at'), FISCHL_EVERY_S + 120)
         self.quest_look = 0.0
+        self.dailyq_due = self.dailyq_look = self.dailyq_dot = 0.0       # a look soon after Start
+        self.dailyq_seen = dailyq_today()
+        self.bless_due = 0.0
         self.quest_start()
         self.chalice_tries, self.chalice_at = {}, 0.0
         self.biome_now = grail.current_biome()          # a biome already on at Start: the watcher skips old lines
@@ -3520,8 +3588,8 @@ class App:
                 self.craft_stage = 'cauldron'
             else:
                 note('craft', 'WARN craft_hp_off reason="buying Lucky Potions needs Auto fishing"')
-                self._set(toast='Auto Heavenly Potion is off for this run: buying Lucky Potions needs Auto fishing. '
-                                'Turn Auto fishing on, or turn Buy Lucky Potions off.')
+                self._set(toast='Auto Heavenly Potion is off until Start is pressed again. Buying Lucky Potions '
+                                'needs Auto Fishing. Turn Auto Fishing on, or turn Buy Lucky Potions off')
         self.pop_list, self.pop_due, self.pop_left = self.pop_items(), None, None
         self.pop_biomes = set(self.pop_list) if self.pop_on.get() else set()
         self.clip_min = clip_floor(self.clip_from.get())
@@ -3542,17 +3610,20 @@ class App:
         self.equip_due = time.monotonic() if self.equip_aura else None
         self.crack_on, self.in_dimension = bool(self.eden_on.get()), not self.eden_on.get()
         self.eden_leave = set(game.load_settings().get('eden_leave') or [])
-        self.eden_back = self.crack_on              # Start: Portable Crack to Eden's dimension (waits out picked biomes)
+        self.eden_back = 'to Eden\'s dimension at Start' if self.crack_on else ''   # after the walks due at Start
+        self.crack_at, self.crack_fails = 0.0, 0
         self.run_wall, self.equip_busy_at, self.equip_fails = time.time(), -EQUIP_GAP_S, 0
         self.start_biomes(self.url)
         try:
-            fishing.FPS = multi_windows.fps_cap(game.load_settings().get('multi_fps_cap'))
-            note('window', 'fps_cap fps=%d flag_files=%d' % (fishing.FPS, multi_windows.fps_apply(fishing.FPS)))
+            fishing.FPS = multi_windows.run_fps(game.load_settings())
+            note('window', 'fps_cap fps=%d flag_files=%d' % (fishing.FPS, multi_windows.fps_apply(
+                game.load_settings().get('multi_fps_cap'))))
         except Exception as e:
             note('window', 'ERROR fps_cap_failed type=%s msg="%s"' % (type(e).__name__, e))
         share = bgmode.ALTS if bgmode.WORKER else 'all'         # this window's alts (see bgmode.Worker.obey)
         for a in self.alts:                                     # window 1 leaves the second window's accounts alone
-            a['away'] = share == 1 and a.get('window') == 2 and not a.get('main')
+            a['away'] = share == 1 and a.get('window') == 2 and not a.get('main') \
+                and str(a.get('user_id')) != multi_accounts.last_main()     # not lent to window 2 either
         if share != 'none' and (self.multi_on.get() or any(a.get('lent') for a in self.alts)):
             self.start_alts()
         self.running = True
@@ -3616,15 +3687,15 @@ class App:
                     note('crash', 'ERROR run_crash type=%s msg="%s"\n%s' % (type(e).__name__, e,
                                                                          traceback.format_exc()[-1500:]))
                     if game.ABORT and not self.restart_run:
-                        self.tell('Macro crashed', '`%s`' % why, EMBED_BAD)
+                        self.tell('MMacro crashed', '`%s`' % why, EMBED_BAD)
                         return
                     if not self.restart_run:
                         wait = CRASH_WAITS[min(k, len(CRASH_WAITS) - 1)]
-                        self.tell('Macro crashed', '`%s`\nStarting again in %ds' % (why, wait), EMBED_BAD)
+                        self.tell('MMacro crashed', '`%s`\nStarting again in %ds' % (why, wait), EMBED_BAD)
                         if not self.nap(wait):
                             return
                 if self.restart_run:                    # watchdog restart: straight back in
-                    self.restart_run = False
+                    self.restart_run = self.start_again = False
                     try:
                         game.release_all()
                     except Exception:
@@ -3633,10 +3704,17 @@ class App:
                     self.stop_why = ''
         except BaseException as e:                      # SystemExit and the like skip the crash handler
             note('crash', 'ERROR run_crash type=%s msg="%s"\n%s' % (type(e).__name__, e, traceback.format_exc()[-1500:]))
-            self.stop_why = 'macro crashed: %s' % type(e).__name__
+            self.stop_why = 'MMacro crashed: %s' % type(e).__name__
             raise
         finally:
             plat.keep_awake(False)
+            if self.multi_halt is not None:
+                self.multi_halt.set()
+            multi_accounts.MAIN.update(opening=0, closed=[])
+            if str(getattr(self, 'stop_why', '')).startswith(USER_STOPS) and not self.start_again:
+                self.close_alts()
+            if self.close_after:                        # still "running" till it is closed, so a new Start waits
+                self.shut_roblox()
             self.running = False
             if not getattr(self, 'stop_why', ''):
                 self.stop_why = 'run ended by itself (see logs.txt)'
@@ -3645,8 +3723,6 @@ class App:
                 self.biome_stop.set()
             if self.clipper is not None:
                 self.clipper.stop()
-            if self.multi_halt is not None:
-                self.multi_halt.set()                   # alts keep running
             self._set(action='idle')
 
     def nap(self, seconds, halt=None):
@@ -3672,6 +3748,7 @@ class App:
         note('run', 'run_start device="%s"' % device_line())
         self.joined_at = self.moved_at = time.monotonic()     # wherever Start finds the character: not known at spawn
         self.need_rejoin = self.out_since = None
+        game.align_fails = 0                # the last run's strikes would close a healthy game
         self.watch = game.Watch()
         self.watch.poll()
         if not game.roblox_running():
@@ -3701,8 +3778,7 @@ class App:
         catching = lambda: halt() or self.merchant_due is not None                        # only a merchant presses Exit
         fishing_now = lambda: bool(self.fisher and self.fisher.at_spot and self.fisher.line_out)
         def fisher(say, report, vip=None):
-            fast = vip is None and clipper.norm(self.equip_aura or '') == clipper.norm(ABYSSAL)   # its own aura on
-            f = fishing_paths.make_fisher(vip=bool(self.fish_vip.get()) if vip is None else vip, abyssal=fast,
+            f = fishing_paths.make_fisher(vip=bool(self.fish_vip.get()) if vip is None else vip,
                                           sell_every=0 if self.fish_full_check.get() else self.sell_every(),
                                           sell_amount=self.sell_amount(), sell_all=bool(self.fish_sell_all.get()),
                                           full_check=bool(self.fish_full_check.get()), say=say, report=report)
@@ -3711,6 +3787,7 @@ class App:
         self.fisher = fisher(lambda m: note('fishing', m), self.post_fishing) if self.fish_on.get() else None
         if self.fisher:             # auto-buy on the main account only
             self.fisher.shop_list = lambda: fishing.shop_wanted(game.load_settings())
+            self.fisher.slow_down = self.kept_off       # on again after the first catch, by the main loop
             # skip the reset right after a join, not after a quest or other walk
             self.fisher.joined = lambda: self.spawn_at if self.spawn_at > self.moved_at else 0.0
         pool = None
@@ -3721,7 +3798,7 @@ class App:
                                                             lambda m: self.post_fishing('%s: %s' % (name, m)),
                                                             uid in vip),
                                    lambda m: note('fishing', m), lambda name: stays(multi_sol.biome_of(name)), self.fisher)
-        multi_fish.ON = pool is not None
+        multi_fish.ON, alt_items = pool is not None, []
         stats_due = time.monotonic() + STATS_FIRST_S
         self._set(phase='running', colour=GOOD)
         while not game.ABORT:
@@ -3735,7 +3812,7 @@ class App:
                     self.fisher.hold = self.fisher.pause = False
                 if not self.reconnect():
                     note('run', 'ERROR run_stop reason="could not get back in"')
-                    self.tell('Could not get back in', 'Macro stopped', EMBED_BAD, 'Connection')
+                    self.tell('Could not get back in', 'MMacro stopped', EMBED_BAD, 'Connection')
                     break
                 self.joined_at = self.spawn_at = time.monotonic()
                 self.got_past_block = False
@@ -3743,8 +3820,8 @@ class App:
                 self.fit_roblox()
                 if self.fisher:
                     self.fisher.lost()
-                if self.crack_on and not self.need_rejoin:
-                    self.use_crack(halt, 'back to Eden\'s dimension after the rejoin')
+                if self.crack_on:
+                    self.eden_back, self.crack_at = 'back to Eden\'s dimension after the rejoin', 0.0
             if (self.got_past_block and self.merchant_detect and self.reconnect_on and not self.merchant_due
                     and not (self.fisher and self.fisher.line_out) and not stays(self.biome_now)):
                 self.got_past_block = False
@@ -3755,6 +3832,12 @@ class App:
                 self.need_rejoin = REOPEN_WHY
                 continue
             self.check_in_game()
+            if (not self.fisher and game.align_fails >= fishing.ALIGN_REJOIN and self.reconnect_on and not self.need_rejoin
+                    and not stays(self.biome_now)               # with fishing on, the fisher asks for this
+                    and time.monotonic() - getattr(self, 'stuck_at', -1e9) > STUCK_REJOIN_S):
+                self.stuck_at = time.monotonic()
+                game.close_roblox()
+                self.need_rejoin = 'Collection would not open or shut %d times in a row' % game.align_fails
             if self.need_rejoin:
                 continue
             # not fishing: Roblox may be behind your windows, or you may be playing in it
@@ -3797,14 +3880,16 @@ class App:
             if self.use_items and not game.ABORT and self.items_due():
                 self.items_turn(busy)
             if (self.selector_due is not None and time.monotonic() >= self.selector_due and not busy()
-                    and not rune_biome(self.biome_now, self.hold_biomes)
-                    and not self.selector_landed()):
+                    and not self.item_hold() and not self.selector_landed()):
                 self.between_fish(busy, 'selector', 'Biome Selector due', self.selector_turn)
             if utc_now() >= self.daily_at and not busy() and shown:
                 self.between_fish(busy, 'daily', 'daily rewards reset', self.daily_reset_turn)
             if game.after_align and time.monotonic() >= self.daily_by and not busy() and not fishing_now():
                 game.after_align = None
                 self.claim_daily()
+            if (getattr(self, 'abyssal_on', False) and not busy()          # a walk cut short (merchant) left it on
+                    and time.monotonic() >= getattr(self, 'abyssal_retry', 0)):
+                self.between_fish(busy, 'equip', 'taking Abyssal Hunter off', lambda: self.abyssal_off(busy))
             now = time.monotonic()
             if self.craft_stage == 'buy' and self.fisher and self.fisher.to_buy is None and self.fisher.bought is not None:
                 self.lucky_done(busy)                   # a sell trip bought them
@@ -3817,15 +3902,22 @@ class App:
                 else:
                     self.between_fish(busy, 'craft', 'buying Lucky Potions', lambda: self.lucky_turn(busy))
             if ((self.craft_stage == 'cauldron' and now >= self.craft_at)
-                    or (self.craft_due is not None and now >= self.craft_due) or self.craft_again) and not busy():
+                    or (self.craft_due is not None and now >= self.craft_due)
+                    or (self.craft_again and now >= self.craft_at)) and not busy():
                 self.between_fish(busy, 'craft', 'to Stella\'s cauldron', lambda: self.cauldron_turn(busy))
             if self.fisher and not busy() and multi_tools.afk_due():      # fishing never naps: alts get theirs between fish
                 self.between_fish(busy, 'multi', 'alt Anti-AFK due', lambda: [
-                    note('multi', 'Anti-AFK: alt %d %s (between fish)' % (pid, 'kept active' if ok else 'skipped'))
+                    note('multi', 'Anti-AFK: alt %d %s (between fish)' % (pid, 'kept active' if ok else 'skipped: ' + multi_tools.SKIPPED['why']))
                     for pid, ok in multi_tools.afk_now(busy)])
-            if (getattr(self, 'abyssal_on', False) and not busy()          # a walk cut short (merchant) left it on
-                    and time.monotonic() >= getattr(self, 'abyssal_retry', 0)):
-                self.between_fish(busy, 'equip', 'taking Abyssal Hunter off', lambda: self.abyssal_off(busy))
+            if self.fisher and self.multi_live() and not busy() and multi_sol.play_due():
+                self.between_fish(busy, 'multi', 'alt on its title screen',
+                                  lambda: multi_sol.play_now(busy, lambda m: note('multi', m), multi_sol._names(self)))
+            if self.fisher and self.multi_live() and not busy():
+                got = multi_sol.items_due(self, pool)
+                alt_items = alt_items if got is None else got       # kept while the main lands its own fish
+                if alt_items:
+                    self.between_fish(busy, 'multi', 'items on alts', lambda: multi_sol.items_now(
+                        self, alt_items, busy, lambda m: note('multi', m), pool))
             if (self.equip_due is not None and time.monotonic() >= self.equip_due and not busy()):
                 self.between_fish(busy, 'equip', 'putting %s back on' % self.equip_aura, self.equip_turn)
             if (self.memory_due is not None and time.monotonic() >= self.memory_due and not busy()
@@ -3834,6 +3926,19 @@ class App:
             if (self.fischl_due is not None and time.monotonic() >= self.fischl_due and not busy()
                     and self.fischl_on.get()):
                 self.between_fish(busy, 'fischl', 'Fischl shop due', lambda: self.fischl_turn(busy))
+            if self.dailyq_on.get() and not busy() and dailyq_today() > self.dailyq_seen and not stays(self.biome_now):
+                self.between_fish(busy, 'dailyq', 'new daily quests', self.dailyq_new_day)
+            now = time.monotonic()
+            if self.dailyq_on.get() and not busy() and now >= self.dailyq_look:
+                if now >= self.dailyq_due or now >= self.dailyq_dot and game.roblox_in_front() and questboard.badge(2):
+                    self.between_fish(busy, 'dailyq', 'Daily Quests', lambda: self.dailyq_turn(busy))
+                else:                                   # not while due: it waits for the fish to land
+                    self.dailyq_look = now + QUEST_LOOK_S
+            if self.bless_on.get() and not busy():
+                now = time.monotonic()                  # fewer minutes picked mid-run count at once
+                self.bless_due = min(self.bless_due, now + game.load_settings().get('bless_every', 30) * 60)
+                if now >= self.bless_due and self.bless_here():
+                    self.between_fish(busy, 'bless', 'obby blessing due', lambda: self.bless_turn(busy))
             if self.chalice_on.get() and not busy() and self.chalice_wanted():
                 self.between_fish(busy, 'chalice', 'Chalice boost', lambda: self.chalice_turn(busy))
             if self.quest_on.get() != self.quest_was_on:          # on at Start or switched on mid-run: go soon
@@ -3841,7 +3946,8 @@ class App:
                 self.quest_due = time.monotonic() if self.quest_was_on else None
             if self.quest_on.get() and not busy() and time.monotonic() >= self.quest_look:
                 self.quest_look = time.monotonic() + QUEST_LOOK_S
-                if (self.quest_due is None or self.quest_due > time.monotonic()) and questboard.badge():
+                if ((self.quest_due is None or self.quest_due > time.monotonic())
+                        and game.roblox_in_front() and questboard.badge()):     # not another app's red badge
                     note('quest', 'quest_dot_seen')
                     self.quest_due, self.quest_look_board = time.monotonic(), True
                 elif questboard.WAITING and questboard.waits_for(self.biome_now or grail.current_biome()):
@@ -3856,6 +3962,8 @@ class App:
                     note('quest', 'quest_board_capped wait_s=%d' % held)
                 else:
                     self.between_fish(busy, 'quest', 'Quest Board due', lambda: self.quest_turn(busy))
+            if self.crack_on and not busy():
+                self.crack_back(halt)                   # after the walks due: they start in the main world
             if seer is not None and not self.need_rejoin and seer.seen():
                 self.eden_found()
                 self.moved_at = time.monotonic()
@@ -3909,6 +4017,7 @@ class App:
             note('run', 'run_end reason=stall')
             return
         note('run', 'run_end stop_pressed=%s' % str(bool(game.ABORT)).lower())
+        multi_accounts.restore_login()
 
     def jump(self):
         """Jump in the background: waits for a pause in typing, brings Roblox forward for a second, then gives focus
@@ -3925,7 +4034,8 @@ class App:
             if multi_tools.poke(w.hwnd, 'jump'):
                 note('run', 'afk_jump background=%s' % str(not game.roblox_in_front()).lower())
                 return True
-            note('run', 'WARN afk_jump_skipped why="Roblox would not come forward or keys were held" again_s=%d' % AFK_RETRY_S)
+            note('run', 'WARN afk_jump_skipped why="Roblox would not come forward or keys were held" again_s=%d '
+                 'front="%s" keys_held=%d' % (AFK_RETRY_S, game.front_exe(), len(game._down)))
         except Exception as e:
             note('run', 'WARN afk_jump_skipped type=%s msg="%s"' % (type(e).__name__, e))
         return False
@@ -3954,7 +4064,7 @@ class App:
                 return
             if path and time.monotonic() - began >= EDEN_GIVE_UP_S:
                 note('eden', 'ERROR contract_give_up waited_s=%d attempts=%d' % (EDEN_GIVE_UP_S, go))
-                self.tell('Eden Contract not seen', 'Tried for %d minutes, giving up' % (EDEN_GIVE_UP_S // 60), EMBED_BAD,
+                self.tell('Eden Contract not seen', 'Looked for %d minutes, so MMacro stopped trying' % (EDEN_GIVE_UP_S // 60), EMBED_BAD,
                           'Eden')
                 return
             note('eden', 'WARN contract_missing attempt=%d retry_s=%d' % (go, EDEN_RETRY_S))
@@ -4036,8 +4146,8 @@ class App:
                 # lid shut, Sleep, flat battery: not a stall
                 self.beat = time.monotonic()
                 note('run', 'WARN pc_slept slept_s=%d' % round(gap))
-                self.tell('PC was asleep', 'Nothing ran for %d minutes. MMacro keeps the PC awake, but not through a '
-                          'closed lid, Sleep or a flat battery' % round(gap / 60), EMBED_BAD)
+                self.tell('PC was asleep', 'MMacro could not run for %d minutes. It keeps the PC awake, but not if '
+                                           'the lid is closed, Sleep is pressed or the battery runs out' % round(gap / 60), EMBED_BAD)
             watch = self.watch
             if watch is not None and not self.rejoining and self.need_rejoin is None and not self.hunting:
                 try:
@@ -4047,7 +4157,7 @@ class App:
                 if getattr(watch, 'told_idle', False) and self.log_told is not watch and game.roblox_running():
                     self.log_told = watch                   # once per client
                     self._set(toast=LOG_IDLE_TOAST)
-                    post_event(self.url, 'Roblox log not written', LOG_IDLE_TOAST, EMBED_BAD, 'Connection')
+                    post_event(self.url, "MMacro can't see biomes or merchants", LOG_IDLE_TOAST, EMBED_BAD, 'Connection')
                 if why:
                     self.need_rejoin = why
                     try:
@@ -4058,7 +4168,7 @@ class App:
                 # never ends: abort, _guard restarts it
                 mins = round(STALL_S * game.LIMIT / 60)
                 note('run', 'ERROR run_stalled idle_s=%d action=restart' % round(STALL_S * game.LIMIT))
-                self.tell('Macro stuck', 'No progress for %d minutes, restarting the run' % mins, EMBED_BAD)
+                self.tell('MMacro got stuck', 'Nothing happened for %d minutes, so MMacro is starting again' % mins, EMBED_BAD)
                 self.restart_run = True
                 self.stop_why = 'stuck, restarting'
                 game.ABORT = True
@@ -4074,9 +4184,10 @@ class App:
         """Roblox open and connected? Rejoins if not."""
         watch = self.watch or game.Watch()
         why = watch.trouble(quiet_s=float('inf'))
-        if why and game.roblox_running() and game.find_play() is None:
-            # old disconnect lines; no Play button = in game
-            note('run', 'WARN stale_disconnect why="%s" in_game=true action=start' % why)
+        # old disconnect lines: no Play button = in game; a log quiet this long is not the open client's
+        old = watch.path is not None and game._log_age(watch.path) > STALE_LOG_S
+        if why and game.roblox_running() and not dropped_client(watch) and (old or game.find_play() is None):
+            note('run', 'WARN stale_disconnect why="%s" in_game=%s action=start' % (why, str(not old).lower()))
             why = watch.state = watch.dropped = None        # else the watcher rejoins on the old line
         # started only now: it would flag the old line before the check above clears it
         threading.Thread(target=self._watch_connection, args=(self.run_id,), daemon=True).start()
@@ -4086,6 +4197,9 @@ class App:
                 self.tell('Roblox is not ready', capital(why), EMBED_BAD, 'Connection')
                 return False
             self.joined_at = self.spawn_at = time.monotonic()
+            if self.crack_on:                           # a new server starts in the main world
+                self.in_dimension, self.eden_back = False, 'back to Eden\'s dimension after the rejoin'
+                self.crack_at = 0.0
         return True
 
     def idle_now(self):
@@ -4111,6 +4225,8 @@ class App:
         out = time.monotonic()
         try:
             back = self._reconnect()
+            if back:
+                game.align_fails = 0            # a new game gets its own strikes, not a rejoin per miss
         finally:
             self.rejoining = False
             gone = time.monotonic() - out          # item cooldowns don't run while out of the game
@@ -4145,7 +4261,7 @@ class App:
             failed = ''
             try:
                 ok = game.rejoin(self.server_link, stop=lambda: game.ABORT, browser=self.browser_rejoin,
-                                 frozen=why if why == game.ASKED else k > 0 or public or (why or '').startswith(game.FROZEN),
+                                 frozen=why if why in (game.ASKED, DAILYQ_REJOIN) else k > 0 or public or (why or '').startswith(game.FROZEN),
                                  join_s=game.JOIN_SLOW_S if k > 0 else game.JOIN_S,
                                  say=lambda m: (note('connection', m), self._set(phase='reconnecting - %s' % m.split()[1 if m.split()[0] in LEVELS else 0].replace('_', ' '), colour=DIM)))
                 self.beat = time.monotonic()
@@ -4168,8 +4284,7 @@ class App:
             if no_window >= NO_WINDOW_TRIES:
                 note('connection', 'ERROR roblox_never_opened tries=%d action=stop' % no_window)
                 self.stop_why = 'Roblox would not open'
-                self.gave_up = ('Roblox would not open after %d tries, so the macro stopped. Check Roblox opens by '
-                                'itself (it may need an update or a PC restart), then press Start.' % no_window)
+                self.gave_up = ('Roblox would not open after %d tries, so MMacro stopped. Check that Roblox opens on its own (it may need an update or a PC restart), then press Start' % no_window)
                 self.tell('Roblox would not open', self.gave_up, EMBED_BAD, 'Connection')
                 game.ABORT = True
                 return False
@@ -4184,9 +4299,12 @@ class App:
     def wait_for_game(self, why):
         """Reconnect off: wait for the game to come back, pressing Play. False on Stop."""
         note('connection', 'WARN reconnect_off action=wait_for_game reason="%s"' % why)
-        self.tell('Disconnected', 'Auto Reconnect is disabled', EMBED_BAD, 'Connection')
+        self.tell('Disconnected', 'Auto Reconnect is off, so MMacro waits for a manual rejoin', EMBED_BAD, 'Connection')
         clicked, watch = 0.0, game.Watch()
         while self.nap(5):
+            if self.reconnect_on:                       # turned on while waiting
+                self.need_rejoin = why or 'disconnected'
+                return self._reconnect()
             if not game.roblox_running():
                 continue
             if self.connected(watch):
@@ -4300,7 +4418,7 @@ class App:
         if not self.url:
             return
         try:
-            post_shot(self.url, 'Fishing failsafe', EMBED_BAD, '', detail, 'Fishing')
+            post_shot(self.url, 'Fishing problem', EMBED_BAD, '', detail, 'Fishing')
         except Exception as e:
             note('fishing', 'ERROR webhook_failed type=%s msg="%s"' % (type(e).__name__, e))
 
@@ -4311,7 +4429,10 @@ class App:
         moved, got = True, None
         try:
             if self.fisher is not None and not fishing.respawn(halt):
-                return
+                moved = False
+                if not halt() and getattr(self, 'merchant_tries', 0) >= MERCHANT_TRIES:
+                    self.tell('Could not buy from the merchant', 'The Roblox window was not in front', EMBED_BAD, 'Merchant')
+                return False
             game.tilt_up(halt)
             got = shop.collect(name, self.wanted.get(name, {}), halt, say)
             moved = got is not False                    # no teleport: no crack needed
@@ -4327,14 +4448,14 @@ class App:
                 return False
             found, bought = got
             items = ', '.join(found[s] for s in sorted(found)) or 'Could not read the items'
-            post_shot(self.url, 'Merchant Items - %s' % name, MERCHANT_COLOURS.get(name, EMBED_GOLD),
-                      area='Merchant', fields=[('Item list', items, False),
+            post_shot(self.url, "%s's Shop" % name, MERCHANT_COLOURS.get(name, EMBED_GOLD),
+                      area='Merchant', fields=[('For sale', items, False),
                                                ('Bought', '\n'.join(bought) or 'Nothing', False)])
             time.sleep(1.0)                             # screenshot is grabbed in the background
             shop.close_shop()
         except Exception as e:
             say('ERROR collect_failed type=%s msg="%s"' % (type(e).__name__, e))
-            self.tell('Merchant collection failed', '`%s: %s`' % (type(e).__name__, e), EMBED_BAD, 'Merchant')
+            self.tell('Could not buy from the merchant', '`%s: %s`' % (type(e).__name__, e), EMBED_BAD, 'Merchant')
             self.merchant_tries = MERCHANT_TRIES                # errors get no second go
             try:
                 shop.close_shop()
@@ -4359,11 +4480,10 @@ class App:
                     game.align_camera(halt)
             if moved:
                 self.in_dimension = False
-                # the crack waits if this merchant is retried
-                if self.crack_on and not halt() and (got or self.merchant_tries >= MERCHANT_TRIES):
-                    self.use_crack(halt, 'back to Eden\'s dimension after %s' % name)
+                if self.crack_on:                       # the crack waits while this merchant is retried
+                    self.eden_back = 'back to Eden\'s dimension after %s' % name
 
-    def _one_of(self, turned, other, name, both='Fishing and Eden'):
+    def _one_of(self, turned, other, name, both='Auto Fishing and Eden Detector'):
         """Two that can't both be on: fishing and Eden, or the two crafters."""
         if turned.get() and other.get():
             turned.set(False)
@@ -4371,15 +4491,18 @@ class App:
                                  parent=self.root)
 
     def eden_biome_turn(self, halt):
-        """A picked biome on: reset to the main world. It changed: Portable Crack back to Eden's dimension."""
+        """A picked biome on: reset to the main world; the run loop cracks back once it changes."""
         away = rune_biome(self.biome_now, self.eden_leave)
         if away and self.in_dimension:
             note('eden', 'eden_leave biome="%s" action=reset' % pretty(away))
             if fishing.respawn(halt):
-                self.in_dimension, self.eden_back = False, True
-        elif not away and self.eden_back:
-            self.eden_back = False
-            self.use_crack(halt, 'to Eden\'s dimension, biome %s' % (pretty(self.biome_now) or 'unknown'))
+                self.in_dimension, self.eden_back = False, 'the biome changed'
+
+    def crack_back(self, halt):
+        """Portable Crack back to Eden's dimension once it is owed and no picked biome is on."""
+        if (self.eden_back and time.monotonic() >= getattr(self, 'crack_at', 0.0)
+                and not rune_biome(self.biome_now, self.eden_leave)):
+            self.use_crack(halt, self.eden_back)
 
     def use_crack(self, halt, why):
         """Portable Crack back to Eden's spawn. True once used."""
@@ -4387,10 +4510,10 @@ class App:
         away = rune_biome(self.biome_now, self.eden_leave)
         if away:                                    # waited out in the main world: crack when it ends
             say('crack_held biome="%s" reason="%s"' % (pretty(away), why))
-            self.eden_back = True
+            self.eden_back = why
             return False
-        say('crack_use reason="%s"' % why)
-        self.eden_back = False
+        say('crack_use reason="%s" biome="%s"' % (why, pretty(self.biome_now) or 'unknown'))
+        self.eden_back = ''
         shop.why = ''
         try:
             self.moved_at = time.monotonic()            # to Eden's dimension: not on the spawn pad
@@ -4400,8 +4523,14 @@ class App:
             self.close_guis()
             ok = False
         self.in_dimension = bool(ok)
-        if not ok and not halt():
-            self.tell('Portable Crack not used', shop.why or 'Ensure you have a Portable Crack', EMBED_BAD, 'Eden')
+        if ok:
+            self.crack_fails = 0
+        elif not halt():                                # tried again after 5 min, 10, 20... said once
+            fails = getattr(self, 'crack_fails', 0)
+            self.eden_back, self.crack_fails = why, fails + 1
+            self.crack_at = time.monotonic() + EQUIP_RETRY_S * min(2 ** fails, 12)
+            if not fails:
+                self.tell('Could not use a Portable Crack', shop.why or 'Check for one in the inventory', EMBED_BAD, 'Eden')
         return self.in_dimension
 
     def drop_fishing(self, halt, why):
@@ -4446,21 +4575,31 @@ class App:
                 self.fisher.pause = True
                 note(tag, 'wait_for_catch task="%s"' % why)
             return
-        if self.fisher and fishing.window_state() == 'catch':
+        if self.fisher:
+            game.take_foreground(tries=2)               # an alt's window may be over it
+        left = fishing.window_state() if self.fisher else None
+        if left in ('catch', 'failed'):                 # a card the last run left covers every menu
             fishing.close_catch(halt)
+        elif left == 'line' and not self.fisher.at_spot:        # its cast too: a bite would open one
+            self.fisher.reel_in(halt)
         game.INTERRUPT = self.dropped
         self.beat = time.monotonic()
         try:
             work()
         finally:
             game.INTERRUPT = None
-            if tag in WALKS:                            # off the spawn pad now: the next walk resets first
-                self.moved_at = time.monotonic()
+            if tag in WALKS:
+                self.walked(tag)
             if self.dropped():
                 note(tag, 'interrupted next=%s' % self.dropped())        # an open Inventory is reused
             if self.fisher:
                 self.fisher.pause = False
                 self.fisher.recast = self.fisher.at_spot and not self.fisher.line_out
+
+    def walked(self, tag):
+        self.moved_at = time.monotonic()                # off the spawn pad now: the next walk resets first
+        if self.crack_on:                               # walks reset to the main world
+            self.in_dimension, self.eden_back = False, 'back to Eden\'s dimension after %s' % tag
 
     def equip_turn(self):
         """Put the kept aura back on; backs off when it fails."""
@@ -4513,7 +4652,8 @@ class App:
     def _watch_crafted(self):
         """Posts each "crafted" notification with its picture; a Heavenly Potion also starts the Lucky Potion buying."""
         up = heard = owed = False
-        while self.running and (self.craft_stage is not None or self.craft_list):
+        run = self.run_wall                             # a quick Stop and Start: the old one ends
+        while self.running and run == self.run_wall and (self.craft_stage is not None or self.craft_list):
             try:
                 if owed and self.craft_stage == 'wait':         # crafted while the last buy was still on its way
                     owed = False
@@ -4615,12 +4755,15 @@ class App:
     def to_cauldron(self, halt):
         """Reset, walk to Stella and open her screen; a walk that ends somewhere else is walked once more."""
         route = craftpath.ROUTE if self.fish_vip.get() else craftpath.ROUTE_FREE
-        if self.fish_vip.get() and self.walk_abyssal.get():
+        if self.fish_vip.get() and self.wears_abyssal():
             self.abyssal_at = time.monotonic()
-            self.abyssal_on = equip.equip(ABYSSAL, halt, lambda m: note('equip', m))
+            # cut short: it may have gone on
+            self.abyssal_on = equip.equip(ABYSSAL, halt, lambda m: note('equip', m)) or halt()
             self.abyssal_at = time.monotonic()
             if self.abyssal_on:
                 route = craftpath.ROUTE_ABYSSAL
+        elif not self.fish_vip.get():
+            self.kept_off(halt)
         for go in (1, 2):
             if not fishing.respawn(halt):
                 why = 'the reset did not go through'
@@ -4642,17 +4785,48 @@ class App:
         """After an Abyssal walk: your own aura back on, or Abyssal off if none is set."""
         if not getattr(self, 'abyssal_on', False) or halt():
             return
+        if clipper.norm(self.equip_aura or '') == clipper.norm(ABYSSAL):     # your own kept aura: it stays on
+            self.abyssal_on = False
+            return
         say = lambda m: note('equip', m)
         self.abyssal_at = time.monotonic()
         try:
-            if self.equip_aura and clipper.norm(self.equip_aura) != clipper.norm(ABYSSAL):
+            if self.equip_aura:
                 self.abyssal_on = not equip.equip(self.equip_aura, halt, say)
+                if not self.abyssal_on:
+                    self.equip_due = None               # it's on: no second trip for the swap in the log
             else:
                 self.abyssal_on = not equip.unequip(ABYSSAL, halt, say)
         except game.NotFocused as e:
             say('WARN abyssal_off_skipped reason="%s"' % e)
         self.abyssal_at = time.monotonic()
-        self.abyssal_retry = self.abyssal_at + (0 if halt() else 300)     # a failed one is tried again later, not every pass
+        # a failed one is tried again later, not every pass
+        self.abyssal_retry = self.abyssal_at + (300 if self.abyssal_on and not halt() else 0)
+
+    def kept_abyssal(self):
+        """Your own kept aura is Abyssal Hunter and it's on: every walk goes 1.5x as fast."""
+        same = lambda aura: clipper.norm(aura or '') == clipper.norm(ABYSSAL)
+        # an equip can be due with it on (after a swap or a hunt): Roblox's log tells
+        return same(self.equip_aura) and (self.equip_due is None or same(self.aura_logged[0]))
+
+    def kept_off(self, halt):
+        """Take your kept Abyssal Hunter off for a walk timed without it. The main loop puts it back on. True if
+        it was on."""
+        if getattr(self, 'abyssal_on', False) or not self.kept_abyssal():    # on for a walk timed with it: it stays
+            return False
+        self.equip_due = self.abyssal_at = time.monotonic()
+        say = lambda m: note('equip', m)
+        if equip.unequip(ABYSSAL, halt, say) or not halt() and equip.unequip(ABYSSAL, halt, say):
+            self.aura_logged = None, time.time()        # off, before the log says so
+        return True
+
+    @contextlib.contextmanager
+    def kept_aside(self, halt):
+        """The same, and back on right after the walk."""
+        kept = self.kept_off(halt)
+        yield
+        if kept and not halt():
+            self.equip_turn()
 
     def cauldron_turn(self, halt):
         say = lambda m: note('craft', m)
@@ -4746,6 +4920,8 @@ class App:
         if self.fisher:
             self.fisher.lost()
         route = craftpath.MEMORY if self.fish_vip.get() else craftpath.MEMORY_FREE
+        if self.kept_abyssal():
+            route = craftpath.slow(route, 2 / 3)
         got = None, 'the walk was cut short'
         fresh = self.at_spawn()                         # just joined: already where the walk starts
         if fresh:
@@ -4755,20 +4931,16 @@ class App:
                 got = memmatch.play(halt, say, game.load_settings().get('memory_skip') or [])
         except game.NotFocused as e:
             got = None, str(e)
-        if self.crack_on:
-            self.in_dimension = False
-            if not busy():
-                self.use_crack(busy, 'back to Eden\'s dimension after Memory Match')
         if got[0] == 'played':
             self.memory_fails = 0
             self.memory_next(MEMORY_EVERY_S, keep=True)
             say('memory_done pairs=%d/10 reason=%s skipped_cards=%d' % (got[1], memmatch.last_why or 'unknown', memmatch.last_skipped))
-            ended = {'all': 'every pair found', 'halt': 'stopped early', 'time': 'took too long',
-                     'chances': 'no chances left', 'turns': 'out of turns',
+            ended = {'all': 'every pair was found', 'halt': 'MMacro was stopped', 'time': 'it took too long',
+                     'chances': 'there were no chances left', 'turns': 'it ran out of turns',
                      'turn_failed': 'a card could not be read'}.get(memmatch.last_why)
-            self.tell('Memory match completed', '%d of 10 pairs%s%s%s' % (
-                got[1], ', ended: ' + ended if ended else '',
-                '\nLeft alone: %d cards on your skip list' % memmatch.last_skipped if memmatch.last_skipped else '',
+            self.tell('Memory Match finished', '%d of 10 pairs%s%s%s' % (
+                got[1], ', stopped because ' + ended if ended else '',
+                '\nSkipped: %d cards' % memmatch.last_skipped if memmatch.last_skipped else '',
                 '\nWon: ' + ', '.join(memmatch.last_won) if memmatch.last_won else ''),
                 EMBED_GOOD if got[1] == 10 else EMBED_INFO, 'Memory Match', shot=memmatch.last_shot)
         elif got[0] == 'wait':
@@ -4793,15 +4965,17 @@ class App:
         if self.fisher:
             self.fisher.lost()
         route = craftpath.FISCHL if self.fish_vip.get() else craftpath.FISCHL_FREE
-        got = None
+        got, cut = None, False
         try:
-            if fishing.respawn(busy) and game.align_camera(busy) and fishing.walk(route, busy):
-                cfg = game.load_settings()
-                got = fischl.shop(cfg.get('fischl_skip') or [], cfg.get('fischl_points') or [], busy, say,
-                                 bool(self.fish_vip.get()), bool(cfg.get('vip_plus')))
+            with self.kept_aside(busy):
+                if fishing.respawn(busy) and game.align_camera(busy) and fishing.walk(route, busy):
+                    cfg = game.load_settings()
+                    got = fischl.shop(cfg.get('fischl_skip') or [], cfg.get('fischl_points') or [], busy, say,
+                                     bool(self.fish_vip.get()), bool(cfg.get('vip_plus')))
+                cut = busy()                    # not one that comes while the aura goes back on
         except game.NotFocused as e:
             say('WARN fischl_skipped reason="%s"' % e)
-        if busy():
+        if cut or got is None and busy():
             self.fischl_due = time.monotonic()
             return
         if got is None:
@@ -4819,6 +4993,198 @@ class App:
         if got:
             self.tell('Fischl shop', 'Bought: ' + ', '.join(got), EMBED_GOOD, 'Fischl')
 
+    def dailyq_new_day(self):
+        """New daily quests: rejoin once so the game shows them, then do them before going back to fishing."""
+        self.dailyq_seen = dailyq_today()
+        self.dailyq_due = self.dailyq_look = 0.0
+        if self.reconnect_on and game.deeplink(self.server_link):
+            note('dailyq', 'new_day action=rejoin')
+            self.need_rejoin = DAILYQ_REJOIN
+        else:
+            note('dailyq', 'new_day action=look reason="a rejoin needs Auto reconnect and a private server link"')
+
+    def dailyq_turn(self, busy):
+        """Read Daily Quests and claim the finished ones, then do the ones MMacro can: use (or buy) Lucky and
+        Speed Potions, craft at Stella's. Back soon after to claim them, or in a few minutes while potions are
+        being picked up. A failed open waits a while."""
+        say = lambda m: note('dailyq', m)
+        try:
+            found = dailyquests.visit(busy, say)
+        except game.NotFocused as e:
+            found = None
+            say('WARN daily_quests_skipped reason="%s"' % e)
+        if busy():
+            return
+        now = time.monotonic()
+        self.dailyq_dot = now + DAILYQ_WAIT_S               # a dot that stays lit is not looked at every pass
+        self.dailyq_due = now + (DAILYQ_EVERY_S if found is not None else DAILYQ_RETRY_S)
+        if found is None:
+            self.dailyq_look = self.dailyq_due
+            return
+        today = dailyq_today()
+        if getattr(self, 'dailyq_day', None) != today:      # new quests: every task gets its tries again
+            self.dailyq_day, self.dailyq_tries = today, {}
+        # tries are kept by task: the same quest's name reads a little differently each time
+        todo = [(t, goal - done) for name, done, goal in found if done < goal for t in [dailyquests.task(name)]
+                if t and self.dailyq_tries.get(t, 0) < {'obby': DAILYQ_OBBY_RUNS, 'wait': DAILYQ_WAITS}.get(t[0], DAILYQ_TRIES)]
+        buys = []
+        for (kind, item), left in todo:
+            if busy():                                  # cut off by a merchant or pop: the rest soon
+                self.dailyq_due = now + DAILYQ_SOON_S
+                return
+            self.dailyq_tries[kind, item] = self.dailyq_tries.get((kind, item), 0) + 1
+            if kind == 'use':
+                try:
+                    used = potions.use(item, left, busy, say)
+                    if not used and not game.inventory_shown():
+                        used = left                     # never opened: that doesn't mean none are left to use
+                except game.NotFocused as e:
+                    say('WARN daily_quest_use_skipped reason="%s"' % e)
+                    used = left                         # nothing to buy: tried again next visit
+                finally:
+                    self.close_guis()
+                if used < left:
+                    buys.append((item, left - used))     # used next visit
+            elif kind == 'wait':
+                self.dailyq_due = min(self.dailyq_due, now + DAILYQ_WAIT_S)
+            elif kind == 'obby':
+                start = time.monotonic()
+                got = self.obby_run(busy, say)
+                if got == 'missed':                     # each walk counts as a go; fish a while before more
+                    self.dailyq_tries[kind, item] += OBBY_TRIES - 1
+                    self.dailyq_due = time.monotonic() + DAILYQ_RETRY_S
+                elif got is not False:
+                    self.dailyq_due = max(start + DAILYQ_OBBY_S, time.monotonic() + OBBY_REST_S)
+            elif self.dailyq_craft(busy, item, say):
+                self.dailyq_due = now + DAILYQ_SOON_S
+        for item, n in buys:                            # last: a buy trip ends with a cast
+            if busy():
+                self.dailyq_due = now + DAILYQ_SOON_S
+                return
+            if not self.fisher:
+                say('daily_quest_skipped item="%s" reason="buying needs Auto fishing on"' % item)
+                continue
+            if fishing.affords(item, n) is False:
+                say('daily_quest_skipped item="%s" n=%d reason="not enough fish points"' % (item, n))
+                continue
+            say('daily_quest_buy item="%s" n=%d' % (item, n))
+            mine = self.fisher.to_buy, self.fisher.bought   # the Heavenly Potion's own buy, still owed
+            try:
+                self.fisher.buy_trip(busy, item, n)
+            finally:
+                self.fisher.to_buy, self.fisher.bought = mine
+        if any(k not in ('wait', 'obby') for (k, _), _ in todo):
+            self.dailyq_due = min(self.dailyq_due, time.monotonic() + DAILYQ_SOON_S)
+
+    def bless_here(self):
+        """Auto obby blessing runs in the current biome."""
+        if self.biome_stop is None:                     # nothing watched biomes at Start
+            self.biome_now = grail.current_biome()
+        return rune_biome(self.biome_now, game.load_settings().get('bless_biomes', EVERYONE)) is not None
+
+    def bless_turn(self, busy):
+        every = game.load_settings().get('bless_every', 30) * 60
+        done = self.obby_run(busy, lambda m: note('bless', m))
+        if not done and busy():                         # cut short by a merchant or pop: again after it
+            return
+        if done is False:
+            self._set(toast='Obby blessing skipped: Abyssal Hunter did not go on.')
+        self.bless_due = time.monotonic() + (min(every, BLESS_RETRY_S) if done is None else every)
+
+    def obby_route(self):
+        """The obby walk for these settings: with Abyssal Hunter it crosses the water, without it goes around."""
+        if self.wears_abyssal():
+            return craftpath.OBBY_ABYSSAL if self.fish_vip.get() else craftpath.OBBY_ABYSSAL_FREE
+        return craftpath.OBBY_VIP if self.fish_vip.get() else craftpath.OBBY_FREE
+
+    def wears_abyssal(self):
+        """Abyssal Hunter is on for walks: "Abyssal for walks", or it's the player's own kept aura."""
+        return self.walk_abyssal.get() or clipper.norm(self.equip_aura or '') == clipper.norm(ABYSSAL)
+
+    def obby_run(self, halt, say, tries=OBBY_TRIES):
+        """Run the Basic Blessing obby from a reset, up to `tries` times until the screen goes black (the blessing
+        taken). 'arrived' if taken, 'missed' if every try walked without it, None if not now or cut short, False if
+        it can't run."""
+        route = self.obby_route()
+        if time.monotonic() - getattr(self, 'obby_at', -1e9) < OBBY_REST_S:
+            say('obby_skipped reason="just run, the blessing is not back yet"')
+            return None
+        walked = None
+        try:
+            if self.wears_abyssal():
+                self.abyssal_at = time.monotonic()
+                on = equip.equip(ABYSSAL, halt, lambda m: note('equip', m))
+                self.abyssal_on = on or halt()          # cut short: it may have gone on
+                self.abyssal_at, self.abyssal_retry = time.monotonic(), 0
+                if not on:
+                    say('obby_skipped reason="Abyssal Hunter did not go on"')
+                    return None if halt() else False
+            if halt():
+                return None
+            if self.fisher:
+                self.fisher.lost()
+            self.walked('obby')
+            for i in range(tries):
+                walked = None                           # a go that never starts counts as cut short
+                if i and self.merchant_due is not None or not (fishing.respawn(halt) and game.align_camera(halt)):
+                    break
+                # the screen goes black once the blessing is taken: stop there, the leftover keys would walk on
+                walked = fishing.walk(route, halt, game.blacked_out)
+                end, seen = time.monotonic() + 1.5, 0
+                while walked is True and time.monotonic() < end and not halt():     # taken on the last step
+                    seen = seen + 1 if game.blacked_out() else 0
+                    if seen >= 2:
+                        walked = 'arrived'
+                    time.sleep(0.1)
+                say('obby_run try=%d/%d walked=%s' % (i + 1, tries, walked))
+                if walked:
+                    self.obby_at = time.monotonic()
+                if walked != True:                      # taken, or cut short
+                    break
+            else:
+                walked = 'missed'
+            fishing.respawn(halt)                       # back to spawn, wherever the walk left it
+        except game.NotFocused as e:
+            say('WARN obby_skipped reason="%s"' % e)
+        finally:
+            self.abyssal_off(halt)
+        return walked or None
+
+    def dailyq_craft(self, halt, item, say):
+        """Walk to Stella and craft `item`; the cauldron's own Auto craft is put back after. True if crafted."""
+        if self.fisher:
+            self.fisher.lost()
+        self.at_cauldron = True
+        got = False
+        try:
+            if self.to_cauldron(halt):
+                got = crafter.auto_start(halt, item, say)
+                say('daily_quest_craft item="%s" result=%s' % (item, got))
+                # its Auto would take the claimed potions next: off again, even with a merchant waiting
+                mine = ('Heavenly Potion' if self.craft_stage is not None
+                        else self.craft_list[(self.craft_turn - 1) % len(self.craft_list)] if self.craft_list else None)
+                cut, game.INTERRUPT = game.INTERRUPT, None
+                hard = lambda: game.ABORT or self.need_rejoin is not None
+                try:
+                    if not mine:
+                        say('daily_quest_auto_off item="%s" ok=%s' % (item, crafter.auto_off(hard, item, say)))
+                    elif not crafter.auto_back(hard, mine, say):
+                        self.craft_again = mine         # still owed: the next cauldron visit does it
+                finally:
+                    game.INTERRUPT = cut
+        except game.NotFocused as e:
+            say('WARN daily_quest_craft_skipped reason="%s"' % e)
+        finally:
+            try:
+                crafter.close(lambda: game.ABORT or self.need_rejoin is not None)
+                fishing.points.leave_dialogue(skip=True)
+            except Exception:
+                pass
+            self.at_cauldron = False
+            self.walked('dailyq')
+            self.abyssal_off(halt)
+        return got == 'crafted'
+
     def quest_turn(self, busy):
         """Walk to the Quest Board: claim, take, dismiss. Back in an hour while a slot is free, else on the dot."""
         say = lambda m: note('quest', m)
@@ -4834,13 +5200,14 @@ class App:
         try:
             look, self.quest_look_board = getattr(self, 'quest_look_board', False), False
             skip = questboard.skip_list(self.quest_skip.get())
-            got, open_ = questboard.visit(busy, picked, vip, say,
-                                          [t for t, n in self.quest_tried.items() if n >= 2], look,
-                                          self.quest_dismiss.get(), skip,
-                                          game.load_settings().get('quest_break_biomes') or [], fresh)
+            with self.kept_aside(busy):
+                got, open_ = questboard.visit(busy, picked, vip, say,
+                                              [t for t, n in self.quest_tried.items() if n >= 2], look,
+                                              self.quest_dismiss.get(), skip,
+                                              game.load_settings().get('quest_break_biomes') or [], fresh)
             board_shot, done = questboard.last_shot, {k: list(v) for k, v in questboard.last_done.items()}
             self.quest_tried = {t: n for t, n in self.quest_tried.items()
-                                if any(questboard.same(t, o) for o, _ in open_)}
+                                if got is None or any(questboard.same(t, o) for o, _ in open_)}
             for title, task in open_:
                 if busy():
                     break
@@ -4854,10 +5221,12 @@ class App:
                 n = self.quest_tried.get(key)
                 if k == 'delivery' and 'delivery' in picked and n != 0 and (n or 0) < 2:
                     who = questboard.npc(task)
-                    if vip and self.walk_abyssal.get() and who in ('Lime', 'Jake'):     # Stella's keeps the current aura
-                        self.abyssal_on = equip.equip(ABYSSAL, busy, lambda m: note('equip', m))
+                    if (vip and self.wears_abyssal() and not self.kept_abyssal()
+                            and who in ('Lime', 'Jake')):     # Stella's keeps the current aura
+                        self.abyssal_on = equip.equip(ABYSSAL, busy, lambda m: note('equip', m)) or busy()
                     try:
-                        how = questboard.deliver(who, busy, vip, say, abyssal=getattr(self, 'abyssal_on', False))
+                        with self.kept_aside(busy):
+                            how = questboard.deliver(who, busy, vip, say, abyssal=getattr(self, 'abyssal_on', False))
                     finally:
                         self.abyssal_off(busy)
                     if how:
@@ -4874,7 +5243,9 @@ class App:
                     elif grail.biome_is(self.biome_now or grail.current_biome(), biome):
                         self.grail_wait = None
                         on = lambda: grail.biome_is(self.biome_now, biome)     # never up there once it's over
-                        if grail.offer(lambda: busy() or not on(), say, grail.item_for(task), vip=vip):
+                        with self.kept_aside(busy):
+                            sent = grail.offer(lambda: busy() or not on(), say, grail.item_for(task), vip=vip)
+                        if sent:
                             self.quest_due = time.monotonic() + QUEST_SOON_S
                             if chalice.key(biome):              # the same offer is the Chalice boost
                                 self.chalice_done(chalice.key(biome))
@@ -4915,7 +5286,7 @@ class App:
                         'timeout': ('Player Hunt gave up', 'Not finished after %d minutes, next try in %d minutes'
                                     % (questboard.HUNT_MIN, HUNT_REST_S // 60), EMBED_BAD),
                         'join_failed': ('Player Hunt stopped', 'Could not join a public server', EMBED_BAD),
-                    }.get(why, ('Player Hunt stopped', 'The macro was stopped', EMBED_INFO))
+                    }.get(why, ('Player Hunt stopped', 'MMacro was stopped', EMBED_INFO))
                     hunt = questboard.last_hunt
                     self.tell(title, '%s%s\nPublic servers tried: %d' % (detail, questboard.kills(hunt['progress']),
                                                                         hunt['servers']),
@@ -4923,10 +5294,6 @@ class App:
                     self.quest_due = time.monotonic() + QUEST_SOON_S
         except game.NotFocused as e:
             say('WARN quest_failed reason="%s"' % e)
-        if self.crack_on:
-            self.in_dimension = False
-            if not busy():
-                self.use_crack(busy, 'back to Eden\'s dimension after the Quest Board')
         if got is None:
             self.quest_due = time.monotonic() + (0 if busy() and not game.ABORT else QUEST_RETRY_S)
             say('WARN quest_board_not_opened retry_s=%d' % QUEST_RETRY_S)
@@ -4967,14 +5334,11 @@ class App:
         on = lambda: chalice.key(self.biome_now) == b
         say('chalice_trip biome="%s" item="%s"' % (pretty(b), item))
         try:
-            got = grail.offer(lambda: busy() or not on(), say, grail.squash(item), vip=self.fish_vip.get())
+            with self.kept_aside(busy):
+                got = grail.offer(lambda: busy() or not on(), say, grail.squash(item), vip=self.fish_vip.get())
         except game.NotFocused as e:
             got = False
             say('WARN chalice_skipped reason="%s"' % e)
-        if self.crack_on:
-            self.in_dimension = False
-            if not busy():
-                self.use_crack(busy, 'back to Eden\'s dimension after the Grail')
         if got:
             self.chalice_done(b)
         elif not on():                                  # the biome ended on the way: no offer, no retry
@@ -5015,17 +5379,20 @@ class App:
     def pop_biome_changed(self, name):
         """A picked biome started: pop now. Leaving it cancels a pop that hasn't started."""
         biome = rune_biome(name, self.pop_biomes)
-        self.pop_due = biome if biome and self.pop_list.get(biome) else None
+        self.pop_due = biome if biome and any(self.pop_list.get(biome, {}).values()) else None
         self.pop_left = None
         if self.pop_due:
             note('pop', 'pop_due biome="%s" potions=[%s]' % (pretty(biome), ','.join(
-                '%s x%d' % (n, a) for n, a in self.pop_list[biome].items())))
+                '%s x%d' % (n, a) for n, a in self.pop_list[biome].items() if a)))
 
     def pop_turn(self, halt):
-        """Use each listed potion, in order, while the biome lasts."""
+        """Use each listed potion (or run the obby), in list order, while the biome lasts."""
+        if self.pop_due is None:                        # the biome ended just before
+            return
         biome, self.pop_due = self.pop_due, None
         left = getattr(self, 'pop_left', None)
         left = dict(left[1]) if left and left[0] == biome else dict(self.pop_list.get(biome, {}))
+        left = {n: a for n, a in left.items() if a}      # 0 = off
         self.pop_left = None
         say = lambda m: note('pop', m)
         over = lambda: halt() or rune_biome(self.biome_now, {biome}) is None     # also stops mid-potion
@@ -5035,9 +5402,16 @@ class App:
             for name, amount in list(left.items()):
                 if over():
                     break
-                n = potions.use(name, amount, over, say)
-                if n:
-                    used.append('%s x%d' % (name, n))
+                if name == potions.BLESSING:
+                    self.close_guis()                   # the Inventory may be open from the potion before
+                    # one go if potions wait below it: the biome could end first
+                    n = amount if self.obby_run(over, say, 1 if len(left) > 1 else OBBY_TRIES) == 'arrived' else 0
+                    if n:
+                        used.append('Obby blessing walk')
+                else:
+                    n = potions.use(name, amount, over, say)
+                    if n:
+                        used.append('%s x%d' % (name, n))
                 left[name] = amount - n if halt() else 0        # done, or not in the Inventory
                 if left[name] <= 0:
                     del left[name]
@@ -5052,9 +5426,9 @@ class App:
             self.pop_left, self.pop_due = (biome, left), biome      # rejoin cut it short: finish later
             say('WARN pop_interrupted left=[%s] resume=after_rejoin' % ','.join(left))
         if used:
-            self.tell('Popped in %s' % pretty(biome), ', '.join(used), biome_colour(biome), 'Pop')
+            self.tell('Used potions in %s' % pretty(biome), ', '.join(used), biome_colour(biome), 'Potions')
         elif not over():
-            self.tell('Nothing popped in %s' % pretty(biome), 'None of the listed potions were found', EMBED_BAD, 'Pop')
+            self.tell('No potions used in %s' % pretty(biome), 'None of the picked items could be used', EMBED_BAD, 'Potions')
 
     def selector_landed(self):
         return base_biome(self.biome_now).replace(' ', '') == self.selector_biome.replace(' ', '')
@@ -5062,7 +5436,7 @@ class App:
     def selector_turn(self):
         say = lambda m: note('selector', m)
         halt = lambda: (game.ABORT or self.need_rejoin is not None or self.merchant_due is not None or self.pop_due
-                        or rune_biome(self.biome_now, self.hold_biomes))        # a held biome started mid-trip
+                        or self.item_hold())            # a held biome started mid-trip
         biome = self.selector_biome
         drive = selector.DRIVES[biome]
         try:
@@ -5078,21 +5452,21 @@ class App:
         if missed:                                              # back off: 5-60 min, never give up
             wait = min(SELECTOR_RETRY_S * 2 ** (self.selector_missed - 1), 60 * 60)
             self.selector_due = now + wait
-            what = 'No Biome Selector found in the Inventory' if outcome == 'no selector' else \
+            what = 'No Biome Selector in the inventory' if outcome == 'no selector' else \
                 '%s is not in its list (not unlocked yet?)' % drive
             say('WARN selector_missing reason="%s" attempt=%d retry_s=%d' % (what, self.selector_missed, wait))
             if self.selector_missed == SELECTOR_MISSES:
-                self.tell('Biome Selector not used', '%s. Trying again every hour at most' % what, EMBED_BAD,
-                          'Selector')
+                self.tell('Could not use the Biome Selector', '%s. MMacro will keep trying, at least once an hour' % what, EMBED_BAD,
+                          'Biome Selector')
         elif self.selector_refused >= SELECTOR_REFUSALS:
             self.selector_due = None
-            self.tell('Biome Selector stopped', 'Refused %d times in a row: out of %s?' % (SELECTOR_REFUSALS, drive),
-                      EMBED_BAD, 'Selector')
+            self.tell('Biome Selector stopped', 'Failed %d times in a row. Check for %s in the inventory' % (SELECTOR_REFUSALS, drive),
+                      EMBED_BAD, 'Biome Selector')
         elif outcome == 'used':
             self.selector_due = now + selector.EVERY_S
             for t in (game.BR, game.SC):                # the biome it set blocks them a while
                 self.item_due[t] = max(self.item_due.get(t, 0.0), time.monotonic() + SELECTOR_ITEMS_S)
-            self.tell('Biome Selector used', '%s (%s)' % (pretty(biome), drive), EMBED_GOOD, 'Selector')
+            self.tell('Biome Selector used', '%s (%s)' % (pretty(biome), drive), EMBED_GOOD, 'Biome Selector')
         elif outcome == 'recharging':
             self.selector_due = now + wait + ITEM_SPARE_S
             say('selector_recharging retry_s=%d' % (wait + ITEM_SPARE_S))
@@ -5105,34 +5479,34 @@ class App:
             self.selector_due = now + SELECTOR_RETRY_S
         else:
             self.selector_due = None
-            self.tell('Biome Selector stopped', 'Unknown outcome: %s' % outcome, EMBED_BAD, 'Selector')
+            self.tell('Biome Selector stopped', 'Unknown outcome: %s' % outcome, EMBED_BAD, 'Biome Selector')
 
     def br_landed(self):
-        """A used SC or BR starts a biome. If none did, it was on cooldown: retry soon (neither is used up).
-        After BR_AGAIN_S (it rolled the biome already on), the normal wait."""
-        for t, used in list(self.br_used.items()):  # ponytail: SC and BR in one pass share the biome that started
-            if time.time() - used < BR_CHECK_S:
-                continue
-            del self.br_used[t]
-            tries = self.br_try.get(t, 0)
-            if self.biome_at >= used or tries >= len(BR_AGAIN_S):
-                self.br_try[t] = 0
-                continue
-            self.br_try[t] = tries + 1
-            self.item_due[t] = time.monotonic() + BR_AGAIN_S[tries]
-            note('items', 'WARN %s_no_biome_change try=%d again_s=%d' % (
-                'br' if t == game.BR else 'sc', tries + 1, BR_AGAIN_S[tries]))
+        """A used BR starts a biome. If none did, it was a little early: one more go, then the normal wait."""
+        if not self.br_used or time.time() - self.br_used[1] < BR_CHECK_S:
+            return
+        # ponytail: a biome from an SC in the same visit counts too
+        self.br_retry = self.biome_at < self.br_used[0] and not self.br_retry
+        self.br_used = None
+        if self.br_retry:
+            self.item_due[game.BR] = time.monotonic() + BR_AGAIN_S
+            note('items', 'WARN br_no_biome_change again_s=%d' % BR_AGAIN_S)
+
+    def item_hold(self):
+        """The biome SC, BR and the Biome Selector wait out: a "Doesn't use in" one, or one Auto pop uses potions in."""
+        pops = {b for b in self.pop_biomes if b != 'NORMAL' and any(self.pop_list.get(b, {}).values())}
+        return rune_biome(self.biome_now, self.hold_biomes | pops)
 
     def items_due(self):
-        """True when an item is due and no 'Doesn't use in' biome is on; a hold posts once per biome."""
+        """True when an item is due and no 'Doesn't use in' biome is on. A due use that a biome holds back posts once."""
         self.br_landed()
         now = time.monotonic()
         due = any(now >= self.item_due.get(t, 0.0) for t in (game.BR, game.SC))
-        held = rune_biome(self.biome_now, self.hold_biomes) if due else None
-        if held and held != getattr(self, 'items_held', None):
-            self.tell('Holding SC + BR', '%s is on, using them once it ends' % pretty(held), biome_colour(held),
+        held = self.item_hold() if due else None
+        if held and not self.items_held:
+            self.items_held = True                      # until the next use
+            self.tell('Not using SC or BR for now', '%s is active, so MMacro waits until it ends' % pretty(held), biome_colour(held),
                       'Auto SC + BR')
-        self.items_held = held
         return due and not held
 
     def spend_items(self):
@@ -5143,7 +5517,7 @@ class App:
         if not due:
             return False
         try:
-            held = lambda: rune_biome(self.biome_now, self.hold_biomes)     # read live: a biome can start mid-trip
+            held = self.item_hold                       # read live: a biome can start mid-trip
             began = time.time()                         # a biome from the BR can start before the pass ends
             got = game.item_pass(say=say, terms=due, held=held)
             done = time.monotonic()                     # cooldown starts at Use
@@ -5157,8 +5531,8 @@ class App:
                 self.item_miss[t] = 0 if t in got else self.item_miss.get(t, 0) + 1
                 self.item_due[t] = done + (ITEM_EVERY_S[t] + ITEM_SPARE_S if t in got else
                                            min(ITEM_RETRY_S * 2 ** (self.item_miss[t] - 1), ITEM_EVERY_S[t]))
-            for t in got:
-                self.br_used[t] = began
+            if game.BR in got:
+                self.br_used = began, time.time()
             for t in set(due) - set(tried):
                 say('item_deferred item="%s" until=%s' % (t, cut))
         except Exception as e:
@@ -5170,12 +5544,13 @@ class App:
             return True
         if not tried:
             return False
+        self.items_held = False
         missed = ', '.join(pretty(t) for t in tried if t not in got)
         if got:
             self.tell('Used a ' + ' and a '.join(pretty(t) for t in got), missed and "%s wasn't used" % missed,
                       EMBED_INFO, 'Auto SC + BR')
         else:
-            self.tell('Found nothing to use', missed, EMBED_INFO, 'Auto SC + BR')
+            self.tell('No SC or BR found in your inventory', missed, EMBED_INFO, 'Auto SC + BR')
         if missed:
             self.close_guis()
         return True
@@ -5224,12 +5599,40 @@ class App:
         except Exception as e:
             note('menus', 'ERROR close_menus_failed type=%s msg="%s"' % (type(e).__name__, e))
 
-    def stop(self, why='Stop pressed'):
+    def shut_roblox(self):
+        try:
+            gone, end = game.close_roblox(), time.monotonic() + (20 if getattr(self, 'reopening', False) else 0)
+            while time.monotonic() < end:               # a rejoin was cut short: its launcher can still open Roblox
+                time.sleep(1)
+                gone = game.close_roblox()
+            note('run', 'closed_roblox for=pause gone=%s' % str(gone).lower())
+        except Exception as e:
+            note('run', 'ERROR close_roblox_failed type=%s msg="%s"' % (type(e).__name__, e))
+        self.reopening = False
+
+    def close_alts(self):
+        """Stop or quit: the alts close too when the setting says so."""
+        try:
+            if game.load_settings().get('multi_stop') == 'close':
+                note('multi', 'alts_closed n=%d at=stop' % multi_launch.close_alts())
+        except Exception as e:
+            note('multi', 'ERROR close_alts_failed type=%s msg="%s"' % (type(e).__name__, e))
+
+    def stop(self, why='Stop pressed', close=False):
+        """close: Roblox closes too, once the run has ended (alts: see close_alts)."""
         if self.bg_outer() and not self.running:
-            note('background', 'stop_sent')
-            bgmode.send('stop')
+            note('background', 'stop_sent close_roblox=%s' % str(close).lower())
+            game.ABORT = True                           # a Start still opening the window gives up
+            bgmode.send('stop_close' if close else 'stop')
             bgmode.take_back()
             return
+        if close and not self.running:
+            threading.Thread(target=self.shut_roblox, daemon=True).start()
+            return
+        if close:
+            self.close_after, self.reopening = True, getattr(self, 'rejoining', False)
+        if self.restart_run:
+            self.stop_why = ''                          # Stop beats a restart that was about to happen
         note('run', 'stop_pressed why="%s"' % (getattr(self, 'stop_why', '') or why))
         self.stop_why = getattr(self, 'stop_why', '') or why
         self.start_again = False
@@ -5248,7 +5651,11 @@ class App:
     def _bg_start(self):
         link = game.tidy_link(self.server.get())
         if not game.deeplink(link):
-            self.refused('Background mode opens Roblox by itself: paste your private server link in Discord and server')
+            self.refused('Background Mode opens Roblox by itself, so it needs a private server link. Paste it '
+                         'in Discord and Server.')
+            return
+        if self.collect_on.get() and not self.merchant_on.get():    # refused in there too, where nobody sees why
+            self.refused('Auto Merchant Buying needs Merchant Detection. Turn it on in Merchants and Eden.')
             return
         self.auto_reconnect.set(True)
         game.ABORT = False
@@ -5266,6 +5673,12 @@ class App:
         self._bg_busy = True
         self.phase('background: checking %s' % ('Windows' if plat.WIN else 'this computer'), DIM)
 
+        def stopped():                                          # while it opened: what was lent comes back
+            if game.ABORT:
+                bgmode.take_back()
+                self._set(phase='background: stopped')
+            return game.ABORT
+
         def go():
             try:
                 f = bgmode.facts()
@@ -5278,17 +5691,19 @@ class App:
                     note('background', 'WARN off_no_window why="%s"' % hard[0])
                     game.save_settings({'bg_on': False})
                     self.bg_switched()
-                    self._set(call=self.start, toast='Background mode is off: its settings need the new MMacro window, '
-                                                     'which did not open. Starting here instead.')
+                    self._set(call=self.start, toast='Background Mode was turned off because the main MMacro '
+                                                     'window did not open. MMacro is starting on the desktop '
+                                                     'instead.')
                     return
                 if hard:
                     self._bg_refuse(hard[0])
                     return
                 args = bgmode.needs_admin(cfg, True, f)
                 if args:
-                    self._set(phase='background: answer the Windows admin prompt')
+                    self._set(phase='background: press Yes in the Windows permission window')
                     if not bgmode.elevate(args):
-                        self._bg_refuse('Windows\' admin prompt was closed, so Background mode could not be set up')
+                        self._bg_refuse('Windows permission window closed, so Background Mode was not set up. '
+                                        'Press Start to try again')
                         return
                     left = [t for _, t in bgmode.problems(cfg)]
                     if left:
@@ -5302,7 +5717,7 @@ class App:
                 bgmode.take_back()                              # nothing stays lent from an earlier run or setting
                 if len(ts) > 1 and cfg.get('bg_second_multi') is True:      # that window's accounts go over for the run
                     import bg_split
-                    mine = multi_accounts.MAIN['uid']
+                    mine = multi_accounts.last_main()
                     n = bg_split.lend(bgmode.folder(), ts[1], [a for a in self.alts if str(a.get('user_id')) != mine
                                                                and not (a.get('bad') or a.get('cap'))],
                                       bgmode.name_sid(ts[1][4:]))
@@ -5310,13 +5725,16 @@ class App:
                 self._set(phase='background: waiting for the Roblox window')
                 asked = time.time()
                 st = bgmode.wait_connected(ts[0], halt=lambda: game.ABORT, since=opened)     # the Roblox here closes only once the window shows
+                if stopped():
+                    return
                 if st != 'connected':
                     note('background', 'WARN window_not_connected state="%s" waited_s=%.0f' % (st, time.time() - asked))
                     self._bg_refuse('The Background window did not connect (%s). %s' % (st or 'no answer',
-                                    ('Restart the PC, sign in with your password (not your PIN), then press Start again.'
+                                    ('Restart the PC, sign in with the password (not PIN), then press Start again.'
                                      if ts[0] == 'child' else 'Restart the PC, and if it stays, reinstall RDPWrapKit.')
                                     if 'reason 516' in st else 'Press Start again once it shows.'))
                     return
+                multi_launch.close_alts()
                 for p in here:
                     try:
                         p.kill()
@@ -5324,13 +5742,15 @@ class App:
                         pass
                 if here:
                     note('background', 'closed_roblox_here n=%d gone=%s' % (len(here), game.close_roblox()))
+                if stopped():
+                    return
                 bgmode.send('start')
                 note('background', 'start_sent targets=%s' % ','.join(bgmode.targets(cfg)))
                 self._bg_why = ''
                 self._set(phase='background: starting')
             except Exception as e:
                 note('background', 'ERROR start_failed type=%s msg="%s"' % (type(e).__name__, e))
-                self._bg_refuse('Background mode could not start: %s' % e)
+                self._bg_refuse('Background Mode could not start: %s' % e)
             finally:
                 self._bg_busy = False
         threading.Thread(target=go, daemon=True).start()
@@ -5361,14 +5781,14 @@ class App:
         want = cfg.get('bg_swap') is True
         back = lambda why: (game.save_settings({'bg_swap': not want}), self._set(toast=why))
         if not want and cfg.get('bg_on') is True:
-            back('Turn Background mode off first: putting RDPWrapKit back closes its window')
+            back('Turn Background Mode off first, because putting RDPWrapKit back closes its window')
             return
 
         def go():
             args = bgmode.needs_admin(cfg, want)
             note('background', 'rdpwrapkit_off=%s admin=%s' % (want, bool(args)))
             if args and not bgmode.elevate(args):
-                back('Windows\' admin prompt was closed, so nothing changed')
+                back('Windows permission window closed, so nothing changed')
         threading.Thread(target=go, daemon=True).start()
 
     def bg_asked(self):
@@ -5377,9 +5797,9 @@ class App:
         if not got:
             return
         who = bgmode.sid_name(got[1]) or got[1]
-        yes = messagebox.askyesno(TITLE, 'The Windows account "%s" picked this account for its second Background mode '
-                                         'window.\n\nAllow it? MMacro then starts by itself in this account whenever '
-                                         '"%s" opens that window, and plays Roblox there.' % (who, who))
+        yes = warn.sure(TITLE, 'The Windows account "%s" wants to use this account for its second Background Mode '
+                               'window.\n\nAllow it? MMacro will then start by itself in this account whenever '
+                               '"%s" opens that window, and play Roblox there.' % (who, who), self.root)
         if yes:
             bgmode.arm()
         game.save_settings({'bg_ready' if yes else 'bg_refused': got})
@@ -5413,6 +5833,8 @@ class App:
         except Exception:
             pass
         multi_cpu._quit()             # no alt left paused
+        if not getattr(self, 'updating', False):
+            self.close_alts()
         self.root.destroy()
         os._exit(0)     # lingering threads would keep the exe alive
 
@@ -5468,9 +5890,7 @@ def only_one():
     user = re.sub(r'[^\w.-]', '_', os.environ.get('USERDOMAIN', '') + '.' + os.environ.get('USERNAME', ''))
     _one.append(k.CreateMutexW(None, False, 'Global\\MMacro-' + user))
     if ctypes.get_last_error() == 183:
-        return ('MMacro is already running for this Windows account in another session (another RDP).\n\n'
-                'Two macros on one account share Roblox\'s logs and MMacro\'s settings, so each RDP needs its own '
-                'Windows account. Log the second RDP into a different account, then open MMacro there.')
+        return ('MMacro is already running for this Windows account in another Remote Desktop window.\n\nEach Remote Desktop window needs its own Windows account. Sign in to the second with another account, then open MMacro there')
     return None
 
 
@@ -5525,7 +5945,7 @@ def main():
     temp = os.path.normcase(os.path.join(os.path.abspath(tempfile.gettempdir()), ''))
     if getattr(sys, 'frozen', False) and os.path.normcase(os.path.abspath(sys.executable)).startswith(temp):
         root.withdraw()                                 # Windows deletes that folder while it runs
-        messagebox.showinfo(TITLE, 'MMacro was opened straight from the download, so it runs from a temporary folder '
+        messagebox.showinfo(TITLE, 'Opened from the download, so MMacro runs from a temporary folder '
                                    'that Windows clears.\n\nUnzip it first (right-click the zip > Extract All), then open '
                                    'MMacro.exe from the new folder.')
         sys.exit(0)

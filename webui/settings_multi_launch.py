@@ -2,7 +2,7 @@
 
 EXTRA = {
     'multi_gate': dict(kind='bool', store='cfg', default=True),
-    'multi_gate_s': dict(kind='int', store='cfg', default=120, lo=10, hi=900),
+    'multi_gate_s': dict(kind='int', store='cfg', default=45, lo=10, hi=900),
     'multi_first_s': dict(kind='int', store='cfg', default=0, lo=0, hi=900),
     'multi_join_s': dict(kind='int', store='cfg', default=360, lo=60, hi=3600),
     'multi_offline_s': dict(kind='int', store='cfg', default=0, lo=0, hi=3600),

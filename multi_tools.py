@@ -2,9 +2,8 @@
 # Licensed under the GNU Affero General Public License v3.0: see LICENSES/AGPL-3.0.md and NOTICE.
 """Alt-account helpers: anti-AFK, RAM trim, low CPU priority, small windows, low graphics."""
 import ctypes
+import math
 import os
-import re
-import shutil
 import stat
 import time
 from ctypes import wintypes
@@ -77,22 +76,31 @@ def _key(vk, up):
     u32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
 
 
+FRONT_TRIES = 3
+SKIPPED = {'why': ''}           # why the last poke was skipped, for the log
+
+
+def _skip(why):
+    SKIPPED['why'] = why
+    return False
+
+
 def poke(hwnd, action='jump', busy=lambda: False, hold_s=HOLD_S):
     """Front the window, do the action, put focus back. False if skipped."""
     # ponytail: INPUT_LOCK blocks MMacro keys/clicks while the alt has focus (~1 s); busy() covers held actions
     with game.INPUT_LOCK:
         if busy() or game._down:
-            return False
+            return _skip('MMacro is busy')
         old, was_min = game.foreground_hwnd(), iconic(hwnd)
         try:
-            if not game.force_foreground(hwnd):
-                return False
+            if not any(game.force_foreground(hwnd) for _ in range(FRONT_TRIES)):
+                return _skip('its window would not come forward, front="%s"' % game.front_exe())
             time.sleep(SETTLE_S)
             for i, vk in enumerate(ACTIONS[action]):
                 if i:
                     time.sleep(hold_s)
                 if game.foreground_hwnd() != hwnd:
-                    return False
+                    return _skip('its window lost the front to "%s"' % game.front_exe())
                 _key(vk, False)
                 time.sleep(hold_s)
                 _key(vk, True)
@@ -102,7 +110,7 @@ def poke(hwnd, action='jump', busy=lambda: False, hold_s=HOLD_S):
             put_back(hwnd, was_min, old)
 
 
-AFK = {'on': False, 'every': 0, 'since': 0.0, 'n': 0, 'last': {}, 'action': 'jump', 'pids': ()}   # last: pid -> when kept active
+AFK = {'on': False, 'every': 0, 'n': 0, 'last': {}, 'seen': {}, 'action': 'jump', 'pids': ()}   # last: pid -> when kept active, seen: first seen
 QUIET_S, QUIET_WAIT_S = 1.5, 120    # typing pause to wait for, max wait; no wait when a Roblox window is in front
 AFK_LAST = AFK['last']     # the Accounts page shows when each alt was last kept active
 
@@ -129,18 +137,21 @@ def _fishing(pid):
         return False
 
 
+def typing():
+    """You are typing in another program: not now. False when a Roblox window is in front."""
+    try:
+        buf = ctypes.create_unicode_buffer(32)
+        if plat.WIN:
+            u32.GetClassNameW(game.foreground_hwnd(), buf, 32)
+        return buf.value != 'WINDOWSCLIENT' and game.user_idle_s() < QUIET_S
+    except Exception:
+        return False
+
+
 def _quiet(stop):
-    """Wait for a typing pause, unless a Roblox window is in front. The focus swap never lands mid-word."""
+    """Wait for a typing pause, so the focus swap never lands mid-word."""
     end = time.monotonic() + QUIET_WAIT_S
-    while time.monotonic() < end and not stop():
-        try:
-            buf = ctypes.create_unicode_buffer(32)
-            if plat.WIN:
-                u32.GetClassNameW(game.foreground_hwnd(), buf, 32)
-            if buf.value == 'WINDOWSCLIENT' or game.user_idle_s() >= QUIET_S:
-                return
-        except Exception:
-            return
+    while time.monotonic() < end and not stop() and typing():
         time.sleep(0.3)
 
 
@@ -150,29 +161,27 @@ def afk_due(pids=None, main=None, now=None):
         return []
     now = time.time() if now is None else now
     return [p for p in alts(AFK['pids'] if pids is None else pids, main)
-            if now - AFK['last'].get(p, AFK['since']) >= AFK['every'] and now >= RETRY.get(p, 0) and not _fishing(p)]
+            if (now >= RETRY[p] if p in RETRY else now - AFK['last'].get(p, AFK['seen'].setdefault(p, now)) >= AFK['every'])
+            and not _fishing(p)]
 
 
 def afk_now(busy=lambda: False):
-    """The alts that are due, one after another, from the main loop between fish. [(pid, kept active)]"""
-    out = []
+    """The alts that are due, one after another, from the main loop between fish. Yields (pid, kept active)."""
     for pid in afk_due():
         _quiet(busy)
         if busy():
             break
         ok = afk_one(pid, AFK['action'], busy)
-        if ok is False:
-            RETRY[pid] = time.time() + RETRY_S       # no window or no focus: fishing goes on, try again later
         if ok is not None:
-            out.append((pid, ok))
-    return out
+            yield pid, ok
 
 
-RETRY, RETRY_S = {}, 60
+RETRY, RETRY_S = {}, 60         # pid -> when to try a skipped one again
 
 
 def afk_one(pid, action='jump', busy=lambda: False, opts=None):
     """One Anti-AFK action in this alt's window with its own settings. None when it is set to do nothing."""
+    RETRY.pop(pid, None)
     if _fishing(pid):
         AFK['last'][pid] = time.time()
         return None
@@ -188,40 +197,39 @@ def afk_one(pid, action='jump', busy=lambda: False, opts=None):
         if poke(hwnd, act, busy, hold):
             AFK['last'][pid] = time.time()
             return True
+    if not windows_of(pid):
+        _skip('it has no window')
+    RETRY[pid] = time.time() + RETRY_S      # no window, no focus or busy: again in a minute, not a whole interval
     return False
 
 
-def afk_late(pids, now=None):
-    """[(pid, minutes since the last action)] for alts Anti-AFK has not reached in time."""
-    if not AFK['on']:
-        return []
-    now = time.time() if now is None else now
-    late = AFK['every'] * 1.5 + 60
-    return [(p, int((now - AFK['last'].get(p, AFK['since'])) // 60)) for p in _ids(pids)
-            if now - AFK['last'].get(p, AFK['since']) > late]
-
-
 def anti_afk(pids, halt, say=print, every_s=600, action='jump', busy=None, main=None, opts=None):
-    """Thread body: every every_s, a short action on each alt window. pids: list or callable."""
+    """Thread body: a short action on each alt window that is due. pids: list or callable.
+    On/off, minutes and action come from the settings each pass; the arguments are used where a setting is missing."""
     busy = busy or (lambda: False)
-    AFK.update(on=True, every=every_s, since=time.time(), action=action, pids=pids)
+    # alts left running before Start may have been idle for a while: due at once
+    AFK.update(seen={p: 0 for p in alts(pids, main)}, pids=pids)
     try:
         while not halt.is_set():
-            for pid in alts(pids, main):
-                while busy() and not halt.is_set():
-                    halt.wait(0.5)
+            c = game.load_settings()
+            act = c.get('multi_afk_action')
+            AFK.update(on=bool(c.get('multi_afk', True)), every=60 * max(1, c.get('multi_afk_min') or every_s / 60),
+                       action=act if act in ACTIONS else action)
+            if not AFK['on'] or busy():         # busy lasts hours while the main fishes: it does the due ones between fish
+                halt.wait(0.5)
+                continue
+            due = afk_due(pids, main)
+            for pid in due:
+                _quiet(halt.is_set)
                 if halt.is_set():
                     return
-                if pid not in alts(pids, main):     # the wait can last hours: alt gone, its pid maybe the main's now
+                if pid not in alts(pids, main):     # gone meanwhile, its pid maybe the main's now
                     continue
-                if time.time() - AFK['last'].get(pid, 0) < every_s / 2:     # the main loop did it between fish
-                    continue
-                _quiet(halt.is_set)
-                ok = afk_one(pid, action, busy, opts)
+                ok = afk_one(pid, AFK['action'], busy, opts)
                 if ok is not None:
-                    say('Anti-AFK: alt %d %s' % (pid, 'kept active' if ok else 'skipped'))
-            AFK['n'] += 1
-            halt.wait(every_s)
+                    say('Anti-AFK: alt %d %s' % (pid, 'kept active' if ok else 'skipped: ' + SKIPPED['why']))
+            AFK['n'] += bool(due)
+            halt.wait(2)
     finally:
         AFK['on'] = False
 
@@ -250,13 +258,16 @@ def trim(pids, threshold_mb=None):
 
 
 def trim_loop(pids_fn, halt, every_s=15, threshold_mb=1024, say=None):
-    """every_s and threshold_mb give way to the Accounts page settings, read each pass."""
+    """On/off, seconds and MB come from the settings each pass. An alt that is fishing is left alone: it would stutter."""
+    last = -1e9
     while not halt.is_set():
         cfg = game.load_settings()
-        for pid, a, b in trim(pids_fn(), cfg.get('multi_trim_mb', threshold_mb) or None):
-            if say:
-                say('RAM: %d %.0f -> %.0f MB' % (pid, a, b))
-        halt.wait(max(5, cfg.get('multi_trim_s', every_s)))
+        if cfg.get('multi_trim') and time.monotonic() - last >= max(5, cfg.get('multi_trim_s', every_s)):
+            last = time.monotonic()
+            for pid, a, b in trim([p for p in pids_fn() if not _fishing(p)], cfg.get('multi_trim_mb', threshold_mb) or None):
+                if say:
+                    say('RAM: %d %.0f -> %.0f MB' % (pid, a, b))
+        halt.wait(5)
 
 
 def ram_cap(pid, mb):
@@ -274,61 +285,82 @@ def ram_cap(pid, mb):
 
 
 BELOW_NORMAL = 0x4000 if plat.WIN else 10        # a priority class on Windows, a nice value elsewhere
+NORMAL = 0x20 if plat.WIN else 0
+_lowered = {}                                    # pid -> start time of the clients lowered here
 
 
-def low_cpu(runs):
-    """Alt clients to below-normal CPU priority, so the main gets the CPU first. runs: [{'pid', 'at'}];
+def low_cpu(runs, on=True):
+    """Alt clients to below-normal CPU priority, so the main gets the CPU first; off puts back the ones lowered here. runs: [{'pid', 'at'}];
     a pid whose start time differs is another client now (maybe the main's) and is left alone."""
     done = []
     for r in runs:
         try:
             p = psutil.Process(r['pid'])
-            if abs(p.create_time() - r['at']) <= 1 and p.nice() != BELOW_NORMAL:
+            if abs(p.create_time() - r['at']) > 1:
+                continue
+            if on and p.nice() != BELOW_NORMAL:
                 p.nice(BELOW_NORMAL)
+                _lowered[r['pid']] = r['at']
+                done.append(r['pid'])
+            elif not on and _lowered.pop(r['pid'], None) == r['at']:
+                p.nice(NORMAL)
                 done.append(r['pid'])
         except (psutil.Error, KeyError):
             continue
     return done
 
 
-def low_cpu_loop(runs_fn, halt, every_s=15):
+def low_cpu_loop(runs_fn, halt, every_s=5):
     while not halt.is_set():
-        low_cpu(runs_fn())
+        low_cpu(runs_fn(), bool(game.load_settings().get('multi_lowcpu')))
         halt.wait(every_s)
 
 
-def grid(n, size, screen_w, gap=4):
-    w, h = size
-    cols = max(1, screen_w // (w + gap))
-    return [((i % cols) * (w + gap), (i // cols) * (h + gap)) for i in range(n)]
+def work_area(x=0, y=0):
+    """(left, top, right, bottom) without the taskbar, on the monitor at x, y."""
+    info = (ctypes.c_long * 10)(40)             # size, monitor box, work box, flags
+    mon = u32.MonitorFromPoint(wintypes.POINT(x, y), 2)
+    if u32.GetMonitorInfoW(ctypes.c_void_p(mon), ctypes.byref(info)) and info[7] > info[5]:
+        return tuple(info[5:9])
+    return 0, 0, u32.GetSystemMetrics(0), u32.GetSystemMetrics(1)
+
+
+def cell(i, size, area, x=None, y=None, gap=4, step=24):
+    """Top left of window i in a grid from x, y. A full grid starts over a little further in: overlapping, never off the area."""
+    (l, t, r, b), (w, h) = area, size
+    wide, high = max(1, r - l - w + 1), max(1, b - t - h + 1)       # top left spots that keep a window inside
+    x = 0 if x is None else max(0, min(x - l, wide - 1))
+    y = 0 if y is None else max(0, min(y - t, high - 1))
+    cols, rows = (wide - 1 - x) // (w + gap) + 1, (high - 1 - y) // (h + gap) + 1
+    page, i = divmod(i, cols * rows)
+    return (l + (x + i % cols * (w + gap) + page * step) % wide, t + (y + i // cols * (h + gap) + page * step) % high)
 
 
 def tile(pids, size=(800, 600), main=None):
-    """Alt windows to size (client area), in a grid from the top left. Never activates them."""
+    """Alt windows to size (client area, times the display scale), in a grid from the top left. Never activates them."""
     if not plat.WIN:
         return []
     hwnds = [h for p in alts(pids, main) for h in windows_of(p)[:1]]
-    for hwnd, (x, y) in zip(hwnds, grid(len(hwnds), size, u32.GetSystemMetrics(0))):
+    area, todo = work_area(), []
+    for hwnd in hwnds:
         if u32.IsIconic(hwnd):
             u32.ShowWindow(hwnd, 4)
         o, c = wintypes.RECT(), wintypes.RECT()
         u32.GetWindowRect(hwnd, ctypes.byref(o))
         u32.GetClientRect(hwnd, ctypes.byref(c))
-        dw, dh = (o.right - o.left) - c.right, (o.bottom - o.top) - c.bottom
+        s = game._client(hwnd)[1]               # Roblox lays out at client / this; reads need 600 tall there
+        todo.append((min(math.ceil(size[0] * s) + (o.right - o.left) - c.right, area[2] - area[0]),
+                     min(math.ceil(size[1] * s) + (o.bottom - o.top) - c.bottom, area[3] - area[1])))
+    big = tuple(map(max, zip(*todo))) if todo else None
+    for i, (hwnd, (w, h)) in enumerate(zip(hwnds, todo)):
         # 0x0414 = NOZORDER|NOACTIVATE|NOSENDCHANGING (skips Roblox's minimum size)
-        u32.SetWindowPos(hwnd, 0, x, y, size[0] + dw, size[1] + dh, 0x0414)
+        u32.SetWindowPos(hwnd, 0, *cell(i, big, area), w, h, 0x0414)
     return hwnds
 
 
 SETTINGS = os.path.join(os.getenv('LOCALAPPDATA') or '', 'Roblox', 'GlobalBasicSettings_13.xml') if plat.WIN else \
     os.path.join(plat.roblox_dir(), 'GlobalBasicSettings_13.xml')
 LOW = {'FramerateCap': 30, 'GraphicsQualityLevel': 1, 'SavedQualityLevel': 1}
-
-
-def low_values(text, values=LOW):
-    for name, v in values.items():
-        text = re.sub(r'(<(\w+) name="%s">)[^<]*(</\2>)' % name, r'\g<1>%s\3' % v, text)
-    return text
 
 
 def locked(path=SETTINGS):
@@ -343,31 +375,11 @@ def lock(on, path=SETTINGS):
     os.chmod(path, stat.S_IREAD if on else stat.S_IWRITE | stat.S_IREAD)
 
 
-def low_graphics(on, path=SETTINGS, values=LOW):
-    """Low FPS cap and graphics in Roblox's settings file (backup kept); off puts the backup back.
+def low_graphics(on, path=SETTINGS):
+    """Low graphics and an FPS cap in Roblox's settings file; off puts your own values back.
     Roblox started after this uses it, for every account on this Windows user. Keeps it locked."""
-    bak = path + '.mmacro.bak'
-    was = locked(path)
-    if os.path.exists(path):
-        lock(False, path)
-    try:
-        if not on:
-            if os.path.exists(bak):
-                os.replace(bak, path)
-                return True
-            return False
-        if not os.path.exists(path):
-            return False
-        if not os.path.exists(bak):
-            shutil.copy2(path, bak)
-        with open(path, encoding='utf-8', newline='') as f:
-            text = f.read()
-        with open(path, 'w', encoding='utf-8', newline='') as f:
-            f.write(low_values(text, values))
-        return True
-    finally:
-        if was and os.path.exists(path):
-            lock(True, path)
+    import multi_windows
+    return multi_windows.roblox_set(low=on, path=path)
 
 
 WIN = os.getenv('SystemRoot') or r'C:\Windows'
@@ -392,7 +404,7 @@ def merchant_fix_on(path=HOSTS):
 def _as_admin(body, path):
     """Windows asks the player for admin; the file is written in place so it keeps its permissions."""
     if not plat.WIN:
-        raise PermissionError('the merchant fix is ' + NA)
+        raise PermissionError('the Missing Merchants Fix is ' + NA)
     new = os.path.join(game.APP_DIR, 'hosts.new')
     os.makedirs(game.APP_DIR, exist_ok=True)
     with open(new, 'wb') as f:
@@ -400,13 +412,13 @@ def _as_admin(body, path):
     sys32 = os.path.join(WIN, 'System32')
     args = '/c type "%s" > "%s" & "%s" /flushdns' % (new, path, os.path.join(sys32, 'ipconfig.exe'))
     if ctypes.windll.shell32.ShellExecuteW(None, 'runas', os.path.join(sys32, 'cmd.exe'), args, None, 0) <= 32:
-        raise PermissionError('Windows did not allow the change')
+        raise PermissionError('Windows permission window closed')
 
 
 def merchant_fix(on, path=HOSTS, admin=_as_admin):
     """Turns the merchant fix on or off (hosts file). True if it changed something."""
     if not plat.WIN and path == HOSTS:
-        raise PermissionError('the merchant fix is ' + NA)
+        raise PermissionError('the Missing Merchants Fix is ' + NA)
     if merchant_fix_on(path) == bool(on):
         return False
     with open(path, 'rb') as f:

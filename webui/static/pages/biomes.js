@@ -27,7 +27,7 @@ function rise(node, i, base = 0) {
 
 function build(d) {
   el.vals = [];
-  if (d.empty) return [h('p', { class: 'empty', text: 'Press Start to begin a run.' })];
+  if (d.empty) return [h('p', { class: 'empty', text: 'Press Start to see stats here' })];
   const num = row => {
     const n = h('span', { class: 'n' });
     n._n = 0;                     // first numbers tick up from 0
@@ -98,7 +98,7 @@ function biomeRow(b) {
 function showBiomes(c) {
   animateNumber(el.total, c.total, { format: whole });
   enterList(el.seen, c.seen.length ? c.seen : [null], b => b ? b.name : '', b => b
-    ? biomeRow(b) : h('p', { class: 'empty', text: 'Nothing yet: biomes are counted while MMacro runs' }));
+    ? biomeRow(b) : h('p', { class: 'empty', text: 'Nothing yet. Biomes are counted while MMacro runs' }));
   [...el.seen.children].forEach((r, i) => {
     const b = c.seen[i];
     if (!b) return;
@@ -145,11 +145,11 @@ export default {
 
     el.total = h('span', { class: 'n bm-total' });
     el.seen = h('div');
-    const seen = card({ cls: 'pad' }, h('div', { class: 'bm-head' }, h('h2', { class: 'h', text: 'Seen' }), el.total), el.seen);
+    const seen = card({ cls: 'pad' }, h('div', { class: 'bm-head' }, h('h2', { class: 'h', text: 'Biomes Seen' }), el.total), el.seen);
     el.unseen = h('div');
-    el.unseenCard = card({ cls: 'pad' }, h('h2', { class: 'h', text: 'Not seen yet' }), el.unseen);
+    el.unseenCard = card({ cls: 'pad' }, h('h2', { class: 'h', text: 'Not Seen Yet' }), el.unseen);
     el.least = h('div');
-    el.leastCard = card({ cls: 'pad' }, h('h2', { class: 'h', text: 'Seen least' }), el.least);
+    el.leastCard = card({ cls: 'pad' }, h('h2', { class: 'h', text: 'Seen Least' }), el.least);
     root.append(runs, h('div', { class: 'bm' }, seen, h('aside', { class: 'bm-side' }, el.unseenCard, el.leastCard)));
   },
 

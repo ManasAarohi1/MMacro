@@ -21,11 +21,11 @@ def hook_test(app, args):
     def failed(why):
         why = why.replace(url, 'the webhook')
         if 'HTTP Error 404' in why or 'HTTP Error 401' in why:
-            why = "Discord doesn't know this webhook. Copy it again from the channel's settings"
+            why = "This webhook was deleted or the link is wrong. Copy it again from the channel's settings"
         done('bad', m.capital(why))
 
     done('sending', 'Sending a test')
-    m.post_event(url, 'Test from MMacro', 'Your webhook works', m.EMBED_GOOD,
+    m.post_event(url, 'Test from MMacro', 'Webhook works', m.EMBED_GOOD,
                  on_ok=lambda: done('ok', 'Test sent to Discord'), on_error=failed)
     return n
 

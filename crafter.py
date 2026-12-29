@@ -362,6 +362,18 @@ def turn_auto_on(halt):
         # 'off': blue was read as green, so the press turned it off. 'add' unmoved: click lost
     return False
 
+def turn_auto_off(halt):
+    """Press Auto until it reads off (blue -> off, green -> blue -> off); left as it is when it can't be read."""
+    a = layout()['auto']
+    at = ((a[0] + a[2]) / 2, (a[1] + a[3]) / 2)
+    for _ in range(TRIES + 2):
+        s, _tint = _steady(halt)
+        if s == 'off':
+            return True
+        if s is None or halt() or not _click(at):
+            return False
+    return False
+
 
 def warning_up():
     return game.fuzzy_has(_text('window'), 'warning')
@@ -470,6 +482,13 @@ def auto_back(halt, item='Heavenly Potion', say=print):
     if not halt():
         say('ERROR auto_back_failed item="%s"' % item)
     return False
+
+
+def auto_off(halt, item, say=print):
+    """Pick `item` again and turn its Auto off."""
+    if window_up():
+        _click(layout()['shut'])
+    return find_recipe(item, halt, say) and turn_auto_off(halt)
 
 
 def _tick(halt):

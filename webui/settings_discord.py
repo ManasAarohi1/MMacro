@@ -12,7 +12,7 @@ def _pings(v, rare=()):
         if not isinstance(k, str) or not isinstance(x, str) or len(x) > 300:
             raise ValueError('each one needs off, post, everyone or ids')
         if x not in ('off', 'post', 'everyone') and not re.fullmatch(r'\s*&?\d{15,25}(\s*,\s*&?\d{15,25})*\s*', x):
-            raise ValueError('ping ids are numbers, commas between, & in front of a role id')
+            raise ValueError('type Discord IDs with commas between them, and & in front of a role ID')
         if x == 'off' and k.replace(' ', '') in rare:
             raise ValueError('%s can\'t be turned off' % k.capitalize())
 

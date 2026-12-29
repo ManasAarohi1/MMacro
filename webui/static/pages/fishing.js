@@ -33,15 +33,15 @@ function shopRow(name) {
     qty.disabled = true;
     qty.title = `${daily(name)} a day`;
   }
-  qty.addEventListener('keydown', e => e.key === 'Enter' && qty.blur());
+  qty.addEventListener('keydown', e => e.key === 'Enter' && (e.preventDefault(), qty.blur()));   // or this Enter answers the pop-up
   qty.addEventListener('change', async () => {
     const t = qty.value.replace(/[,\s]/g, '');
     const q = t === '' ? '' : /^\d+$/.test(t) && +t >= 1 && +t <= MOST ? +t : NaN;
     const back = () => { qty.value = shopList()[name] ?? ''; };
-    if (Number.isNaN(q)) { back(); toast(`Amount is 1 to ${MOST.toLocaleString()}, or empty for all`, 'bad'); return; }
-    if (q > 1000 && !await modal({ title: 'Buy over 1000?',
-      text: `${q.toLocaleString()} ${name} is bought in batches of 1000, one after another.`,
-      buttons: [['Cancel', false], ['Buy ' + q.toLocaleString(), true]] })) { back(); return; }
+    if (Number.isNaN(q)) { back(); toast(`Type an amount from 1 to ${MOST.toLocaleString()}, or leave empty to buy all`, 'bad'); return; }
+    if (q > 1000 && !await modal({ title: 'Buy more than 1000?',
+      text: `${q.toLocaleString()} ${name} will be bought 1000 at a time.`,
+      buttons: [['Cancel', false], ['Buy ' + q.toLocaleString(), true]], safe: false, wait: 3 })) { back(); return; }
     shopSave({ ...shopList(), [name]: q });
   });
   const x = h('button', { class: 'shop-x', type: 'button', 'aria-label': 'Remove ' + name, title: 'Remove' });
@@ -61,15 +61,15 @@ function pathRow(part, label, hint) {
     toast(r.msg + (r.notes?.length ? ` (${r.notes.join(' ')})` : ''), '', 5000);
     showPaths(r.status);
   };
-  const typed = h('input', { class: 'in', hidden: true, placeholder: 'Paste the .ahk path, then Enter',
+  const typed = h('input', { class: 'in', hidden: true, placeholder: 'Paste file location, then press Enter',
     'aria-label': label + ' file path', style: 'width:240px' });
   typed.addEventListener('keydown', async e => {
     if (e.key !== 'Enter' || !typed.value.trim()) return;
     try { await load(typed.value.trim()); typed.value = ''; typed.hidden = true; }
     catch (err) { toast(err.message, 'bad', 5000); }
   });
-  const off = button('Use built-in', async () => showPaths(await api.do('fishing.clear_path', { part })));
-  const pick = button('Import .ahk', async () => {
+  const off = button('Use default', async () => showPaths(await api.do('fishing.clear_path', { part })));
+  const pick = button('Choose file', async () => {
     let path;
     try { path = await window.pywebview?.api?.pick_ahk?.(); } catch { path = undefined; }
     if (path === undefined) { typed.hidden = false; typed.focus(); return; }
@@ -85,7 +85,7 @@ function showPaths(st) {
   for (const part of ['fish', 'sell']) {
     const p = el['path_' + part];
     const from = st?.loaded && st[part + '_from'];
-    p.now.textContent = from || 'Built-in';
+    p.now.textContent = from || 'Default';
     const n = part === 'fish' ? st?.fish_steps : st?.sell_steps;
     p.now.title = from ? `${n} key press${n === 1 ? '' : 'es'}` : '';
     p.off.hidden = !from;
@@ -99,7 +99,7 @@ function drawShop() {
   if (key !== el.shopNames) {
     el.shopNames = key;
     enterList(el.shopRows, names.length ? names : [''], n => n,
-      n => n ? shopRow(n) : h('div', { class: 'empty', text: 'Nothing on the list yet' }));
+      n => n ? shopRow(n) : h('div', { class: 'empty', text: 'No items yet' }));
     el.shopPick.replaceChildren(h('option', { value: '', text: 'Add an item' }),
       ...(META.settings.fish_shop?.items || []).filter(n => !(n in mine)).map(n => h('option', { value: n, text: n })));
     el.shopHead.hidden = !names.length;
@@ -116,24 +116,24 @@ function stat(label, cls = '') {
 
 export default {
   render(root, head) {
-    head.append(oneOf(h('label', { class: 'fish-on' }, 'On', switchEl('fish_on', 'Auto fishing')), 'eden_on',
-      "Fishing and Eden can't run together. Turn off Eden detector first."));
+    head.append(oneOf(h('label', { class: 'fish-on' }, 'Auto Fishing', switchEl('fish_on', 'Auto Fishing')), 'eden_on',
+      "Auto Fishing and Eden Detector can't run together. Turn off Eden Detector first."));
 
     el.eden = h('p', { class: 'fish-note', hidden: true,
-      text: 'The Eden detector is on, so fishing stays off. Turn it off in Merchants and Eden first.' });
+      text: 'Eden Detector is on, so Auto Fishing stays off. Turn off Eden Detector on the Merchants and Eden page first.' });
 
-    el.sellEvery = number('fish_sell', { width: 72, label: 'Sell every' });
-    el.sellAmount = number('fish_sell_amount', { width: 72, label: 'Sell amount' });
+    el.sellEvery = number('fish_sell', { width: 72, label: 'Sell after' });
+    el.sellAmount = number('fish_sell_amount', { width: 72, label: 'Types of fish to sell' });
 
     const walking = card({ title: 'Walking' },
-      toggle('fish_vip', 'VIP', "Only if you own the VIP pass (it walks faster). VIP+ alone doesn't count"),
-      row('Fishing buttons', 'Only needed if a click misses the bar or the shop', button('Calibrate', 'calibrate')));
+      toggle('fish_vip', 'VIP', 'For the VIP game pass: faster walks. Keep off without it. VIP+ alone does not count'),
+      row('Fix Missed Clicks', 'Teaches MMacro where the buttons are. Only if it clicks the wrong place', button('Set buttons', 'calibrate')));
 
     const selling = card({ title: 'Selling' },
-      toggle('fish_full_check', 'Full bag check', 'Sells when the game says your bag is full'),
-      el.everyRow = row('Sell every', 'Fish caught before selling and 0 turns it off (off with Full bag check)', el.sellEvery),
-      toggle('fish_sell_all', 'Sell all', 'Sells every fish in your bag'),
-      el.amountRow = row('Sell amount', 'Kinds of fish sold when Sell all is off', el.sellAmount));
+      toggle('fish_full_check', 'Sell When Bag Is Full', ''),
+      el.everyRow = row('Sell After', 'Fish caught before selling. 0 = never. Not used with Sell When Bag Is Full', el.sellEvery),
+      toggle('fish_sell_all', 'Sell All Fish', 'Sells every fish in the bag'),
+      el.amountRow = row('Types of Fish to Sell', 'Different fish sold each time. Not used with Sell All Fish', el.sellAmount));
 
     el.shopRows = h('div', { class: 'shop-rows' });
     el.shopPick = h('select', { class: 'in', 'aria-label': 'Add an item to buy' });
@@ -143,27 +143,27 @@ export default {
       if (n) shopSave({ ...shopList(), [n]: '' });
     });
     el.shopHead = h('div', { class: 'shop-head', 'aria-hidden': 'true' }, h('span'), h('span', { text: 'Amount' }), h('span'));
-    const shop = card({ title: 'Fishing shop' },
-      toggle('fish_shop_on', 'Auto buy', 'Buys the items below from Flarg once per restock'),
-      h('p', { class: 'hp shop-hint', text: 'Leave Amount empty to buy all there are. Heavenly Potion, Warp Potion and Potion of Bound buy their daily amount' }),
+    const shop = card({ title: 'Fishing Shop' },
+      toggle('fish_shop_on', 'Auto Buy', 'Buys these items from Captain Flarg on each restock'),
+      h('p', { class: 'hp shop-hint', text: 'Empty amount = as many as possible. Heavenly Potion, Warp Potion and Potion of Bound have a daily limit, so MMacro buys that many' }),
       el.shopPick, el.shopHead, el.shopRows);
 
     const [caught, c] = stat('Fish caught', 'big');
     const [perH, p] = stat('Per hour', 'big');
     const [points, pt] = stat('Fish points gained', 'big');
-    const [sells, s] = stat('Sells');
+    const [sells, s] = stat('Times sold');
     const [lost, l] = stat('Fish lost');
     Object.assign(el, { c, p, pt, s, l });
-    el.empty = h('p', { class: 'empty', text: 'Numbers show up here once a run starts' });
+    el.empty = h('p', { class: 'empty', text: 'Stats show here after you press Start' });
     el.stats = h('dl', { class: 'fish-stats' }, caught, perH, points, h('div', { class: 'fish-pair' }, sells, lost));
     el.runMeta = h('span', { class: 'meta' });
     const run = card({ cls: 'pad fish-run' },
-      h('h2', { class: 'h', style: 'margin:0 0 16px' }, 'This run', el.runMeta), el.empty, el.stats);
+      h('h2', { class: 'h', style: 'margin:0 0 16px' }, 'This Run', el.runMeta), el.empty, el.stats);
 
-    const paths = card({ title: 'Walk paths' },
-      h('p', { class: 'hp', text: 'Your own walks from AutoHotkey scripts, one file each. Without one, MMacro walks its own way. Used from the next Start' }),
-      pathRow('fish', 'Fish path', 'Spawn to the fishing spot'),
-      pathRow('sell', 'Sell path', 'Spawn to the shop. Put ; SELL where it sells, then the walk back to the spot (or it uses the fish path)'));
+    const paths = card({ title: 'Custom Walking Paths' },
+      h('p', { class: 'hp', text: 'For experts: your own AutoHotkey (.ahk) walking files. Takes effect when you press Start again' }),
+      pathRow('fish', 'Path to the Fishing Spot', 'From spawn to the fishing spot'),
+      pathRow('sell', 'Path to the Shop', 'From spawn to the shop. In the file, write ; SELL where MMacro should sell. The walk back to the fishing spot can follow it'));
     api.do('fishing.paths').then(showPaths).catch(() => {});
     el.cards = h('div', { class: 'fish-main' }, el.eden, walking, selling, shop, paths);
     root.append(h('div', { class: 'fish' }, el.cards, run));

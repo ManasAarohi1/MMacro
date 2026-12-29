@@ -22,7 +22,7 @@
 .shop-head { margin-top: 8px; height: 20px; font-size: 12.5px; color: var(--muted); text-align: right; }
 .shop-it { height: 40px; border-top: 1px solid var(--line-soft); }
 .shop-it span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.shop-rows .empty { border-top: 1px solid var(--line-soft); }
+.shop-rows .empty { margin-top: 12px; border-top: 1px solid var(--line-soft); }
 .shop-x { width: 28px; height: 28px; border-radius: 6px; border: 0; background: none; color: var(--muted); cursor: pointer;
   display: grid; place-items: center; }
 .shop-x:hover { background: var(--raised); color: var(--text); }

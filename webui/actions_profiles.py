@@ -20,7 +20,7 @@ def _name(args):
     n = args.get('name')
     n = n.strip() if isinstance(n, str) else ''
     if not n or len(n) > MAX_NAME:
-        raise ValueError('a profile name is 1 to %d letters' % MAX_NAME)
+        raise ValueError('a profile name can be 1 to %d letters' % MAX_NAME)
     return n
 
 
@@ -31,7 +31,7 @@ def names(app, args):
 def save(app, args):
     n, saved = _name(args), _all(app)
     if n not in saved and len(saved) >= MAX_PROFILES:
-        raise ValueError('%d profiles at most, delete one first' % MAX_PROFILES)
+        raise ValueError('Up to %d profiles. Delete one first' % MAX_PROFILES)
     saved[n] = {k: settings.get(app, k) for k in settings.SETTINGS if _mine(k)}
     mod(app).game.save_settings({'profiles': saved})
     return names(app, args)
@@ -42,9 +42,10 @@ PRESETS = {
     # Idle runs in the background: Anti-AFK is the only thing that touches Roblox
     'Idle': {'anti_afk': True, 'auto_reconnect': False, 'merchant_on': False, 'collect_on': False, 'auto_items': False,
              'fish_on': False, 'eden_on': False, 'quest_on': False, 'craft_on': False, 'craft_hp': False,
-             'memory_on': False, 'chalice_on': False, 'selector_on': False, 'pop_on': False, 'equip_on': False,
+             'memory_on': False, 'chalice_on': False, 'fischl_on': False, 'dailyq_on': False, 'bless_on': False,
+             'selector_on': False, 'pop_on': False, 'equip_on': False,
              'clip_on': False, 'clip_key_on': False,
-             'multi_fish': False, 'multi_actions_on': False, 'multi_sol_items': False, 'multi_sol_chat': False},
+             'multi_fish': False, 'multi_actions_on': False, 'multi_sol_sc': False, 'multi_sol_br': False},
     'Fishing': {'anti_afk': True, 'auto_reconnect': True, 'merchant_on': True, 'fish_on': True, 'eden_on': False},
     'Eden': {'anti_afk': True, 'auto_reconnect': True, 'merchant_on': True, 'eden_on': True, 'fish_on': False},
 }
@@ -53,7 +54,10 @@ PRESETS = {
 def preset(app, args):
     if args.get('name') not in PRESETS:
         raise ValueError('preset is Idle, Fishing or Eden')
-    return _apply(app, PRESETS[args['name']], built_in=True)
+    got = dict(PRESETS[args['name']])
+    if args['name'] == 'Idle':              # the alts' own items: off, but still in the list
+        got['multi_items'] = [dict(r, on=False) for r in settings.get(app, 'multi_items') or [] if isinstance(r, dict)]
+    return _apply(app, got, built_in=True)
 
 
 def load(app, args):
@@ -66,7 +70,7 @@ def load(app, args):
 
 def _apply(app, got, built_in=False):
     if app.running:
-        raise ValueError('stop the macro first')
+        raise ValueError('stop MMacro first')
     skipped = []
     # Turn switches off first: Fishing and Eden (and the two crafters) can't both be on
     for k, v in sorted(got.items(), key=lambda kv: kv[1] is True):

@@ -7,7 +7,7 @@ from webui.settings import mod
 PEOPLE = (('axolotl.png', 'Manas', 'Solo developer and creator of MMacro'),
           ('coteab.png', '@criticize.', 'Fishing logic from Coteab',
            'took like 2% but he wants to aurafarm so hes on here now ig'),
-          ('jirach1.gif', 'Cresqnt and Jirach1', 'Multi-account mode from M.J.JARAM'))
+          ('jirach1.gif', 'Cresqnt and Jirach1', 'Multi Macro from M.J.JARAM'))
 
 
 def _picture(m, name):

@@ -26,15 +26,15 @@ def _int_of(text):
 
 def _num(v, lo, hi):
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
-        raise ValueError('needs a number from %s to %s' % (lo, hi))
+        raise ValueError('type a number from %s to %s' % (lo, hi))
     return v
 
 
 def _text(v, s):
     if not isinstance(v, str) or len(v) > s.get('max', 300) or CTRL.search(v):
-        raise ValueError('needs text up to %d characters' % s.get('max', 300))
+        raise ValueError('type %d characters at most' % s.get('max', 300))
     if s.get('pattern') and v.strip() and not re.fullmatch(s['pattern'], v.strip()):
-        raise ValueError('not a valid value')
+        raise ValueError('that does not work here')
     return v
 
 
@@ -74,7 +74,7 @@ def _pop_biomes(app):
 
 
 def _pop_get(app):
-    return {b: {n: _int_of(a) or 1 for n, a in items.items()} for b, items in app.pop_sets.items()}
+    return {b: {n: int(a) if a.strip().isdecimal() else 1 for n, a in items.items()} for b, items in app.pop_sets.items()}
 
 
 def _entry_var(row):
@@ -93,11 +93,11 @@ def _pop_set(app, v):
     for items in v.values():
         if not isinstance(items, dict):
             raise ValueError('needs {potion: amount} for each biome')
-        _names(list(items), set(m.potions.POTIONS))
+        _names(list(items), set(m.potions.POP))
         for a in items.values():
-            _num(a, 1, 9999)
+            _num(a, 0, 9999)
             if not isinstance(a, int):
-                raise ValueError('amounts are whole numbers')
+                raise ValueError('amounts must be whole numbers')
     for b in list(app.pop_sets):
         if b not in v:
             app._drop_pop_biome(b)
@@ -117,6 +117,8 @@ def _pop_set(app, v):
                 else:
                     app.pop_sets[b][n] = str(a)
                     app._autosave_later()
+        if list(app.pop_sets[b]) != list(items):
+            app._pop_order(b, list(items))
 
 
 def _shop_check(app, v):
@@ -128,7 +130,7 @@ def _shop_check(app, v):
         if not n.strip():
             raise ValueError('item names cannot be empty')
         if q != '' and (type(q) is not int or not 1 <= q <= mod(app).fishing.MOST_WANTED):
-            raise ValueError('amounts are whole numbers from 1 to %d, or empty for all' % mod(app).fishing.MOST_WANTED)
+            raise ValueError('amounts must be whole numbers from 1 to %d, or empty for all' % mod(app).fishing.MOST_WANTED)
 
 
 def _buy_get(app):
@@ -153,7 +155,7 @@ def _buy_set(app, v):
             if q not in ('', None):
                 _num(q, 1, 10 ** 6)
                 if not isinstance(q, int):
-                    raise ValueError('amounts are whole numbers')
+                    raise ValueError('amounts must be whole numbers')
             n = ' '.join(n.split())
             n = shop.identify(n, shop.KNOWN_ITEMS) or n          # a typo becomes the real item name
             n = next((k for k in out if k.lower() == n.lower()), n)
@@ -215,7 +217,7 @@ SETTINGS = {
     'pop_on': dict(kind='bool'),
     'pop_items': dict(kind='list', get=_pop_get, set=_pop_set,
                       choices=lambda app: [(b, mod(app).pretty(b)) for b in _pop_biomes(app)],
-                      items=lambda app: list(mod(app).potions.POTIONS)),
+                      items=lambda app: list(mod(app).potions.POP)),
     'craft_hp': dict(kind='bool'),
     'craft_buy_lucky': dict(kind='bool', store='cfg', default=True),
     'craft_on': dict(kind='bool'),
@@ -225,7 +227,9 @@ SETTINGS = {
     'craft_readd': dict(kind='bool'),
     'memory_on': dict(kind='bool'),
     'fischl_on': dict(kind='bool'),
-    'fischl_skip': dict(kind='multi', store='cfg', default=[], choices=lambda app: [(n, n) for n in mod(app).fischl.ITEMS]),
+    'dailyq_on': dict(kind='bool'),
+    'bless_on': dict(kind='bool'),
+    'fischl_skip': dict(kind='multi', store='cfg', default=['Oblivion Potion'], choices=lambda app: [(n, n) for n in mod(app).fischl.ITEMS]),
     'fischl_points': dict(kind='multi', store='cfg', default=[], choices=lambda app: [(n, n) for n in mod(app).fischl.ITEMS]),
     'quest_on': dict(kind='bool'),
     'quest_kinds': dict(kind='multi', choices=lambda app: list(mod(app).questboard.KINDS.items())),
@@ -261,7 +265,8 @@ def get(app, key, cfg=None):
     """cfg: settings already loaded this tick, so a full state read opens the file once."""
     s = SETTINGS[key]
     if s.get('store') == 'cfg':
-        return (mod(app).game.load_settings() if cfg is None else cfg).get(key, s.get('default'))
+        cfg = mod(app).game.load_settings() if cfg is None else cfg
+        return cfg.get(key, cfg.get(s.get('old'), s.get('default')))        # old: the key this one was split from
     if s['kind'] == 'list':
         return s['get'](app)
     var = _var(app, key)
@@ -290,7 +295,7 @@ def put(app, key, v):
         _bool(var, v)
     elif kind == 'int':
         if not isinstance(_num(v, s['lo'], s['hi']), int):
-            raise ValueError('needs a whole number')
+            raise ValueError('type a whole number')
         var.set(str(v))
     elif kind == 'float':
         var.set(round(round(_num(v, s['lo'], s['hi']) / s['step']) * s['step'], 2))
@@ -301,7 +306,7 @@ def put(app, key, v):
         var.set(v)
     elif kind == 'choice':
         if v not in [c for c, _ in s['choices'](app)]:
-            raise ValueError('not one of the choices')
+            raise ValueError('pick one from the list')
         var.set(v)
     elif kind == 'multi':
         _names(v, set(var))
@@ -326,7 +331,7 @@ def _put_cfg(app, key, s, v):
         _text(v, s)
     elif kind == 'choice':
         if v not in [c for c, _ in s['choices'](app)]:
-            raise ValueError('not one of the choices')
+            raise ValueError('pick one from the list')
     elif kind == 'multi':
         if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
             raise ValueError('needs a list')

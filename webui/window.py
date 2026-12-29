@@ -111,6 +111,14 @@ def main(url, pid):
         except Exception:
             pass
 
+    def menus():                        # right-click Cut/Copy/Paste in text boxes; pywebview turns the menu off
+        try:
+            from System import Action
+            f = window.native
+            f.Invoke(Action(lambda: setattr(f.browser.webview.CoreWebView2.Settings, 'AreDefaultContextMenusEnabled', True)))
+        except Exception:
+            pass
+
     def step(what):                     # the app logs our last lines when the page never loads
         return lambda *a: sys.stderr.write('web window %s (%s)\n' % (what, getattr(webview.guilib, '__name__', '?'))) and sys.stderr.flush()
 
@@ -118,6 +126,8 @@ def main(url, pid):
     window.events.shown += shown
     window.events.shown += step('shown')
     window.events.loaded += step('page loaded')
+    if plat.WIN:
+        window.events.loaded += menus
     threading.Thread(target=_when_app_dies, args=(pid, window), daemon=True).start()
     icon = os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(HERE)), 'icon.ico')
     webview.start(gui='edgechromium' if plat.WIN else os.environ.get('MMACRO_WEBUI_GUI'), icon=icon if plat.WIN and os.path.isfile(icon) else None, private_mode=True)

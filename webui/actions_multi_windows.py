@@ -3,6 +3,7 @@ import threading
 
 import multi_tools
 import multi_windows as mw
+from webui.actions_macro import there
 from webui.settings import mod
 
 
@@ -30,14 +31,14 @@ def afk_test(app, args):
     pids = [runs[uid]['pid']] if uid in runs else [] if uid else [r['pid'] for r in list(runs.values())]
     pids = multi_tools.alts(pids)
     if not pids:
-        raise ValueError('that alt is not running' if uid else 'no alt running')
+        raise ValueError('that alt is not open' if uid else 'no alts are open')
 
     action = app.multi_afk_action.get()
 
     def run():
         for pid in pids:
             ok = multi_tools.afk_one(pid, action)
-            _tell(app, 'Anti-AFK test: %s' % {True: 'done', False: 'window not reached', None: 'set to do nothing'}[ok], ok)
+            _tell(app, 'Anti-AFK test: %s' % {True: 'done', False: 'could not reach the window', None: 'set to do nothing'}[ok], ok)
     _bg(run)
     return len(pids)
 
@@ -86,17 +87,19 @@ def heap(app, args):
     if args.get('undo'):
         _os(mw.heap_restore)
     elif not _os(mw.heap_raise):
-        return 'already raised'
+        return 'already done'
     return 'restart the PC for it to work'
 
 
 def multi_check(app, args):
     if mw.multi_ok():
         return 'Several Roblox windows can open'
-    raise ValueError('a Roblox opened before MMacro is in the way: close Roblox, or use Fix')
+    raise ValueError('Roblox was opened before MMacro. Close Roblox, or press Fix')
 
 
 def multi_fix(app, args):
+    if args.get('close') and there(app, 'multi_fix'):
+        return 'closing Roblox in the Background window'
     return mw.multi_start(bool(args.get('close')))
 
 

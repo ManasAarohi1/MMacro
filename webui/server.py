@@ -29,7 +29,7 @@ BODY_MAX = 256 << 10
 # ponytail: fixed list, so a frozen build that lost one fails here instead of opening without it
 PLUGINS = {'actions': ('core', 'macro', 'fishing', 'items', 'biomes', 'credits', 'discord', 'profiles',
  'multi_launch', 'multi_admin', 'multi_windows', 'multi_cpu', 'multi_hooks', 'multi_sol', 'multi_actions', 'multi_web', 'background', 'report'),
-           'live': ('core', 'macro', 'fishing', 'items', 'biomes', 'discord', 'report', 'multi_launch', 'multi_admin', 'multi_windows', 'multi_cpu', 'multi_hooks', 'multi_sol', 'multi_actions', 'multi_web', 'background')}
+           'live': ('core', 'macro', 'fishing', 'items', 'biomes', 'discord', 'report', 'accounts', 'multi_windows', 'multi_cpu', 'multi_hooks', 'multi_sol', 'multi_actions', 'multi_web', 'background')}
 
 
 def _plugins(kind):
@@ -46,7 +46,7 @@ LIVES = dict(zip(PLUGINS['live'], (m.live for m in _plugins('live'))))
 # A page not listed here gets everything.
 PAGE_LIVES = {'': (), 'dashboard': ('items', 'fishing'), 'macro': ('macro',), 'fishing': ('fishing',),
               'items': ('items', 'fishing'), 'merchant': (), 'biomes': ('biomes',), 'credits': (), 'report': ('report',), 'discord': ('discord',),
-              'accounts': ('macro', 'multi_launch', 'multi_admin', 'multi_windows', 'multi_cpu', 'multi_hooks', 'multi_sol',
+              'accounts': ('macro', 'accounts', 'multi_windows', 'multi_cpu', 'multi_hooks', 'multi_sol',
                            'multi_actions', 'multi_web')}
 
 
@@ -62,7 +62,7 @@ def on_tk(app, fn, timeout=10.0):
         done.set()
     app._set(call=call)
     if not done.wait(timeout):
-        raise TimeoutError('the app is busy')
+        raise TimeoutError('MMacro is busy, try again in a moment')
     if 'e' in box:
         raise box['e']
     return box['v']
@@ -86,9 +86,7 @@ def state(app, page=None):
     """Settings and the live data for `page` ('' = only what the shell needs, None = every page)."""
     cfg = settings.mod(app).game.load_settings()
     out = {'settings': {k: '' if k in settings.SECRET else _part(app, k, lambda: settings.get(app, k, cfg), None)
-                        for k in settings.SETTINGS}, 'live': {},
-           'choices': {k: _part(app, 'choices_' + k, lambda: [list(c) for c in settings.alts(app)], [])
-                       for k, s in settings.SETTINGS.items() if s.get('choices') is settings.alts}}
+                        for k in settings.SETTINGS}, 'live': {}}
     want = PAGE_LIVES.get(page) if page is not None else None
     for name, live in LIVES.items():
         if want is None or name in ('core', 'background') or name in want:
@@ -413,7 +411,7 @@ def _watch(app, srv, proc, err):
     if way != 'window':
         m.note('webui', 'webui_shown ui=%s' % way.replace(' ', '_'))
     if way in HANDED:
-        print('MMacro is open in your web browser. If you close that tab, open http://127.0.0.1:%d/ again in the '
+        print('MMacro is open in a web browser. If that tab closes, open http://127.0.0.1:%d/ again in the '
               'same browser. To quit MMacro, close this terminal window.' % srv.server_port, flush=True)
         return
     code = proc.wait()

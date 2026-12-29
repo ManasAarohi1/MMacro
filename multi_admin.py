@@ -1,6 +1,6 @@
 # Ported from M.J.JARAM (https://github.com/ManasAarohi1/M.J.JARAM) by Jirach1, Cresqnt and Manas.
 # Licensed under the GNU Affero General Public License v3.0: see LICENSES/AGPL-3.0.md and NOTICE.
-"""Multi-account admin (from M.J.JARAM): notes, groups, pings, bulk actions, clean up, backups, Account Manager import."""
+"""Multi-account admin (from M.J.JARAM): notes, groups, bulk actions, clean up, backups, Account Manager import."""
 import ctypes
 import json
 import os
@@ -16,7 +16,7 @@ import game
 import multi_accounts
 import multi_tools
 
-PATH = os.path.join(game.APP_DIR, 'alts_admin.json')     # user_id -> note, group, ping, exempt, bad, launched, active
+PATH = os.path.join(game.APP_DIR, 'alts_admin.json')     # user_id -> note, group, exempt, launched, active
 BACKUPS = os.path.join(game.APP_DIR, 'backups')
 KEEP = 30
 DAY_S = 86400
@@ -26,19 +26,28 @@ HIDDEN = {}                     # user_id -> windows we hid
 JOINED = {}                     # user_id -> (client start, first seen in the server)
 u32 = getattr(game, 'u32', None)
 _lock = threading.RLock()
-_extra = None
+_extra = _seen = None
+
+
+def _stamp():
+    try:
+        s = os.stat(PATH)
+        return s.st_mtime_ns, s.st_size
+    except OSError:
+        return None
 
 
 def extra():
-    global _extra
+    global _extra, _seen
     with _lock:
-        if _extra is None:
+        at = _stamp()
+        if _extra is None or at and at != _seen:            # the Background window's MMacro writes it too
             try:
                 with open(PATH, encoding='utf-8') as f:
                     got = json.load(f)
             except (OSError, ValueError):
-                got = {}
-            _extra = got if isinstance(got, dict) else {}
+                got = _extra or {}
+            _extra, _seen = got if isinstance(got, dict) else {}, at
         return _extra
 
 
@@ -47,11 +56,15 @@ def of(uid):
 
 
 def _write():
+    global _seen
+    if _extra is None:
+        extra()
     os.makedirs(os.path.dirname(PATH), exist_ok=True)
-    tmp = PATH + '.tmp'
+    tmp = '%s.%d.tmp' % (PATH, os.getpid())
     with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(extra(), f, indent=1)
+        json.dump(_extra, f, indent=1)
     os.replace(tmp, PATH)
+    _seen = _stamp()
 
 
 def put(uid, **kw):
@@ -60,18 +73,14 @@ def put(uid, **kw):
         _write()
 
 
-def edit(uid, note=None, group=None, ping=None, exempt=None):
-    """Checked per-account fields. ping: any text, the Discord user ids in it are kept."""
+def edit(uid, note=None, group=None, exempt=None):
+    """Checked per-account fields."""
     kw = {}
     for key, v, most in (('note', note, 200), ('group', group, 40)):
         if v is not None:
             if not isinstance(v, str) or len(v) > most or re.search(r'[\x00-\x1f\x7f]', v):
-                raise ValueError('%s: text up to %d characters' % (key, most))
+                raise ValueError('%s: %d characters at most' % (key, most))
             kw[key] = v.strip()
-    if ping is not None:
-        if not isinstance(ping, str) or len(ping) > 500:
-            raise ValueError('pings: Discord user ids, up to 500 characters')
-        kw['ping'] = list(dict.fromkeys(re.findall(r'\d{17,20}', ping)))[:10]
     if exempt is not None:
         if not isinstance(exempt, bool):
             raise ValueError('exempt is true or false')
@@ -80,18 +89,13 @@ def edit(uid, note=None, group=None, ping=None, exempt=None):
     return of(uid)
 
 
-def pings(uid):
-    """'<@id> <@id>' for this account's posts, or ''."""
-    return ' '.join('<@%s>' % i for i in of(uid).get('ping', []))
-
-
 def exempt_ids():
     """Alts that never count against the window limit."""
-    return {u for u, r in extra().items() if r.get('exempt')}
+    return {u for u, r in list(extra().items()) if r.get('exempt')}
 
 
 def flag(a, f):
-    return {'nolink': not a.get('link'), 'bad': bool(of(a.get('user_id')).get('bad')) or not a.get('cookie'),
+    return {'nolink': not a.get('link'), 'bad': bool(a.get('bad')) or not a.get('cookie'),
             'off': not a.get('on', True)}[f]
 
 
@@ -136,44 +140,69 @@ def show(uids, on):
 
 # ------------------------------------------------------------------ bulk
 def start(app, uids, link, restart=False, say=print):
-    """Start (or close then start) these alts one after another on a thread, as keep() would."""
+    """Start (or close then start) these alts, off, flagged and closed ones too. A running keep() opens them, ahead of
+    the others; with none running, or paused, they open here one after another on a thread."""
     accounts = {str(a.get('user_id')): a for a in app.alts}
+    uids = [u for u in uids if (accounts.get(u) or {}).get('cookie')]
+    for uid in list(uids):
+        try:
+            multi_accounts.not_main(accounts[uid])
+            if accounts[uid].get('away'):
+                raise ValueError('%s opens in the second Background window' % accounts[uid].get('name'))
+        except ValueError as e:
+            say(str(e))
+            uids.remove(uid)
+            continue
+        accounts[uid]['on'] = True
+        multi_accounts.clear_flags(uid, app.alts)
+        multi_accounts.HELD.discard(uid)
+    multi_accounts.save(app.alts)
+    if multi_accounts.KEEPING and not multi_accounts.PAUSED and app.multi_live():
+        multi_accounts.FIRST[:] = uids + [u for u in multi_accounts.FIRST if u not in uids]
+        for uid in uids if restart else ():
+            multi_accounts.kill(uid)
+        return
     gap = max(2, int(game.load_settings().get('multi_stagger', multi_accounts.STAGGER_S)))
     import multi_sol
     multi_sol.play_watch(app)                   # alts started before Start need Play clicked too
 
     def run():
-        done = 0
+        done, closes = 0, multi_accounts.CLOSES
         for i, uid in enumerate(uids):
-            a = accounts.get(uid)
-            if not a or not a.get('cookie'):
+            a = accounts[uid]
+            if i:
+                time.sleep(gap)
+            if multi_accounts.CLOSES != closes:             # Close all pressed
+                break
+            if a not in app.alts or not multi_accounts.ready(a):    # removed, closed or turned off meanwhile
                 continue
             if restart:
                 multi_accounts.kill(uid)
-            if i:
-                time.sleep(gap)
             old = a['cookie']
             try:
                 multi_accounts.launch(a, a.get('link') or link)
-                put(uid, launched=time.time(), bad=False)
+                put(uid, launched=time.time())
                 done += 1
+            except multi_accounts.Closed:
+                continue
+            except multi_accounts.Refused as e:
+                if a['cookie'] == old:
+                    multi_accounts.store(a, bad=True)
+                say(str(e))
             except (OSError, ValueError) as e:
-                if 'refused' in str(e):
-                    put(uid, bad=True)
                 say(str(e))
             except Exception as e:                          # Log the error type only: the text may hold a sign-in ticket
-                say('%s: could not start (%s at %s)' % (a.get('name'), type(e).__name__, multi_accounts.where(e)))
-            if a['cookie'] != old:
-                try:
-                    multi_accounts.save(app.alts)
-                except OSError:
-                    say('%s: new sign-in not saved' % a.get('name'))
-        app._set(ok='Started %d alt%s' % (done, '' if done == 1 else 's'))
+                say('%s: could not open (%s at %s)' % (a.get('name'), type(e).__name__, multi_accounts.where(e)))
+            if a['cookie'] != old and not multi_accounts.store(a, cookie=a['cookie']):
+                say('%s: could not save the new sign-in' % a.get('name'))
+        app._set(ok='Opened %d alt%s' % (done, '' if done == 1 else 's'))
     threading.Thread(target=run, daemon=True).start()
 
 
 def close(uids):
+    """Close these alts; they stay closed this run until started by hand."""
     for uid in uids:
+        multi_accounts.HELD.add(uid)                # before the kill, so keep() doesn't open it again
         multi_accounts.kill(uid)
         HIDDEN.pop(uid, None)
     return len(uids)
@@ -184,13 +213,16 @@ def set_on(app, uids, on):
         if str(a.get('user_id')) in uids:
             a['on'] = on
     multi_accounts.save(app.alts)
-    if not on:
+    if on:
+        multi_accounts.HELD.difference_update(uids)
+    else:
         close(uids)
 
 
-def clear_flags(uids):
+def clear_flags(uids, accounts=()):
+    """accounts: the live list (app.alts), so a running keep() sees it at once."""
     for uid in uids:
-        put(uid, bad=False)
+        multi_accounts.clear_flags(uid, accounts)
         multi_accounts.RESTARTS.pop(uid, None)
 
 
@@ -199,10 +231,9 @@ def delete(uids):
     backup('before delete')
     close(uids)
     gone = set(uids)
-    left = [a for a in multi_accounts.load() if str(a.get('user_id')) not in gone]
-    if left and not any(a.get('main') for a in left):
-        left[0]['main'] = True
-    multi_accounts.save(left)
+    with multi_accounts.LOCK:
+        left = [a for a in multi_accounts.load() if str(a.get('user_id')) not in gone]
+        multi_accounts.save(left)
     with _lock:
         for uid in gone:
             extra().pop(uid, None)
@@ -223,10 +254,11 @@ def ram_rows(port=7963, password='', group=''):
         with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'MMacro'}), timeout=15) as r:
             rows = json.loads(r.read() or b'[]')
     except urllib.error.HTTPError as e:
-        raise OSError({400: 'turn on Allow external connections and Allow GetCookie in Account Manager',
-                       401: 'Account Manager refused the password'}.get(e.code, 'Account Manager answered HTTP %d' % e.code)) from None
+        raise OSError({400: 'in Roblox Account Manager, turn on Allow external connections and Allow GetCookie',
+                       401: 'Roblox Account Manager did not accept the password'}.get(e.code, 'Roblox Account Manager had a problem '
+                                                                                '(HTTP %d)' % e.code)) from None
     except (OSError, ValueError):
-        raise OSError('Roblox Account Manager did not answer on port %d (is its web server on?)' % int(port)) from None
+        raise OSError('could not reach Roblox Account Manager on port %d. Is its web server turned on?' % int(port)) from None
     return rows if isinstance(rows, list) else []
 
 
@@ -235,7 +267,13 @@ def _ram_link(row):
     return link if link and game.deeplink(link) else ''
 
 
-def ram_import(rows, merge=True, cookies=False, links=False):
+def ram_import(*args, **kw):
+    """_ram_import() with the accounts file to itself."""
+    with multi_accounts.LOCK:
+        return _ram_import(*args, **kw)
+
+
+def _ram_import(rows, merge=True, cookies=False, links=False):
     """Account Manager rows into the saved alts. merge off = replace them all. Returns how many came in."""
     accounts = multi_accounts.load() if merge else []
     have = {str(a.get('user_id')): a for a in accounts}
@@ -249,14 +287,14 @@ def ram_import(rows, merge=True, cookies=False, links=False):
         a, link = have.get(uid), _ram_link(row)
         if a is None:
             a = have[uid] = {'name': str(row.get('Username') or uid)[:40], 'user_id': uid, 'cookie': cookie,
-                             'main': not any(x.get('main') for x in accounts), 'on': True}
+                             'main': False, 'on': True}
             accounts.append(a)
             if link:
                 a['link'] = link
         else:
             if cookies:
                 a['cookie'] = cookie
-                ex.setdefault(uid, {})['bad'] = False
+                multi_accounts.unflag(a)
             if links:
                 a.pop('link', None)
                 if link:
@@ -266,7 +304,7 @@ def ram_import(rows, merge=True, cookies=False, links=False):
             ex.setdefault(uid, {})['group'] = grp.strip()[:40]
         got.append(uid)
     if not got:
-        raise ValueError('Account Manager gave no account with a sign-in')
+        raise ValueError('Roblox Account Manager has no accounts to add')
     backup('before import')
     if not merge:
         close([u for u in list(multi_accounts.RUN) if u not in have])
@@ -313,7 +351,7 @@ def restore(name):
     """Puts a backup's alts and extras back. Returns its settings (dict) for the caller to apply, or None."""
     global _extra
     if name not in backups():
-        raise ValueError('no such backup')
+        raise ValueError('that backup is gone')
     with zipfile.ZipFile(os.path.join(BACKUPS, name)) as z:
         files = {}
         for i in z.infolist():
@@ -328,7 +366,8 @@ def restore(name):
         raise ValueError('that backup is damaged')
     backup('before restore')
     if 'accounts.json' in files:
-        _put_file(multi_accounts.PATH, files['accounts.json'])
+        with multi_accounts.LOCK:
+            _put_file(multi_accounts.PATH, files['accounts.json'])
     if 'alts_admin.json' in files:
         with _lock:
             _put_file(PATH, files['alts_admin.json'])
@@ -342,8 +381,9 @@ def watch(halt):
     while not halt.is_set():
         now, dirty = time.time(), False
         with _lock:
+            rows = extra()
             for uid, run in list(multi_accounts.RUN.items()):
-                r = extra().setdefault(uid, {})
+                r = rows.setdefault(uid, {})
                 if (r.get('launched') or 0) < run['at'] - 1:
                     r['launched'], dirty = run['at'], True
                 if run.get('in'):

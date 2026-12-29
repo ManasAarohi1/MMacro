@@ -29,7 +29,7 @@ def pick(app, args):
 def preset_save(app, args):
     name, p = _name(args), ma.presets()
     if name not in p and len(p) >= PRESETS_MAX:
-        raise ValueError('Up to %d presets' % PRESETS_MAX)
+        raise ValueError('Up to %d presets can be saved' % PRESETS_MAX)
     p[name] = ma.rows()
     game.save_settings({'multi_actions_presets': p})
     return sorted(p)

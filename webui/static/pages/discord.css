@@ -1,13 +1,13 @@
 .page.dc { max-width: 760px; }
 .dc-cd { padding: 20px 24px 8px; }
 .dc-cd .h { margin: 0; }
-.dc-sub { margin: 4px 0 0; }
+.dc-sub { margin: 4px 0 12px; }
 .dc-lb { display: block; font-size: 13px; color: var(--dim); margin: 16px 0 8px; }
 .dc-line { display: flex; gap: 8px; }
 .dc-line .in { flex: 1; height: 36px; padding: 0 12px; }
 .dc-line .b2 { height: 36px; padding: 0 14px; }
 .dc-eye { min-width: 64px; justify-content: center; }
-.dc-hp { margin: 6px 0 0; font-size: 12.5px; color: var(--muted); }
+.dc-hp { margin: 6px 0 14px; font-size: 12.5px; color: var(--muted); }
 .dc-st { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--dim); }
 .dc-st[hidden] { display: none; }
 .dc-st[data-state="bad"] span:last-child { color: var(--text); }

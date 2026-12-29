@@ -61,12 +61,9 @@ def bare(hwnd):
         u32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020 | 0x0400)
 
 
-def spot(slot, mode, x, y, outer, screen_w):
-    """Top-left of a window: all at x, y, or a grid from there."""
-    if mode != 'grid':
-        return x, y
-    cols = max(1, (screen_w - x) // (outer[0] + GAP))
-    return x + (slot % cols) * (outer[0] + GAP), y + (slot // cols) * (outer[1] + GAP)
+def spot(slot, mode, x, y, outer, area):
+    """Top-left of a window: all at x, y, or a grid from there inside the area."""
+    return multi_tools.cell(slot, outer, area, x, y, GAP) if mode == 'grid' else (x, y)
 
 
 def fits(o, c, x, y, w, h):
@@ -86,6 +83,7 @@ def place_pass(hwnds, state, c):
         if hwnd not in state:
             used = {s[0] for s in state.values()}
             state[hwnd] = [next(i for i in range(len(hwnds) + 1) if i not in used), 0, 0]
+    area = multi_tools.work_area(x, y)
     for hwnd, s in state.items():
         if s[1] >= STICK or s[2] >= TRIES:
             continue
@@ -95,12 +93,13 @@ def place_pass(hwnds, state, c):
             u32.ShowWindow(hwnd, 4)
         o, cl = _rects(hwnd)
         dw, dh = (o.right - o.left) - cl.right, (o.bottom - o.top) - cl.bottom
-        px, py = spot(s[0], mode, x, y, (w + dw, h + dh), u32.GetSystemMetrics(0))
-        if fits(o, cl, px, py, w, h):
+        cw, ch = (min(w, area[2] - area[0] - dw), min(h, area[3] - area[1] - dh)) if mode == 'grid' else (w, h)
+        px, py = spot(s[0], mode, x, y, (cw + dw, ch + dh), area)
+        if fits(o, cl, px, py, cw, ch):
             s[1] += 1
             continue
         s[1], s[2] = 0, s[2] + 1
-        u32.SetWindowPos(hwnd, 0, px, py, w + dw, h + dh, SWP)
+        u32.SetWindowPos(hwnd, 0, px, py, cw + dw, ch + dh, SWP)
 
 
 def alt_windows(pids):
@@ -116,7 +115,7 @@ def save_spot(pids):
         got = {'multi_win_x': o.left, 'multi_win_y': o.top, 'multi_win_w': c.right, 'multi_win_h': c.bottom}
         game.save_settings(got)
         return got
-    raise ValueError('no alt window open')
+    raise ValueError('no alts are open')
 
 
 # ------------------------------------------------------------------ extra windows, *strap helpers, error popups
@@ -291,6 +290,66 @@ def fps_cap(v):
     return 0 if v <= 0 else max(FPS_MIN, min(FPS_MAX, v))
 
 
+def run_fps(c):
+    """The frame cap a Roblox opened with these settings runs at: your FPS limit, else low graphics' own, 0 = none."""
+    return fps_cap(c.get('multi_fps_cap')) or (multi_tools.LOW['FramerateCap'] if c.get('multi_low') else 0)
+
+
+_values = threading.Lock()
+
+
+def _old_backups(c, path):
+    """The originals earlier versions kept: a copy of the whole file for low graphics, one value for the FPS limit."""
+    bak, on = path + '.mmacro.bak', int(c.get('fps_cap_on') or 0)
+    try:
+        old = {n: v for n, _, v in rs_read(bak) if n in multi_tools.LOW}
+        low = True
+    except FileNotFoundError:
+        old, low = {}, False
+    caps = [v for v in (old.pop('FramerateCap', None), c.get('fps_cap_old') if on or low else None)
+            if v is not None and (not on or str(v) != str(on))]
+    if caps:        # whichever went on second saved the other's low value: the higher one is yours (0 and under = no cap)
+        old['FramerateCap'] = max(caps, key=lambda v: int(v) if int(v) > 0 else 1 << 30)
+    got = {'roblox_old': old}
+    game.save_settings(got)
+    if low:
+        try:
+            os.replace(bak, path + '.mmacro.old')
+        except OSError:
+            pass                    # read once only: roblox_old is saved
+    return got
+
+
+def roblox_set(low=None, fps=None, path=SETTINGS):
+    """Low graphics and the FPS limit in Roblox's settings file; None = as it was. One original is kept per value
+    and put back once neither needs it. False when Roblox has no settings file yet: the next Start tries again."""
+    with _values:
+        c = cfg()
+        if 'roblox_old' not in c:
+            c.update(_old_backups(c, path))
+        low = bool(c.get('multi_low')) if low is None else bool(low)
+        fps = int(c.get('fps_cap_on') or 0) if fps is None else fps
+        want = dict(multi_tools.LOW) if low else {}
+        if fps or low:
+            want['FramerateCap'] = fps or run_fps(dict(c, multi_low=True))
+        old = dict(c['roblox_old'])
+        try:
+            now = {n: v for n, _, v in rs_read(path)}
+        except FileNotFoundError:
+            now = {}
+        old.update({n: now[n] for n in want if n in now and n not in old})
+        game.save_settings({'roblox_old': old, 'fps_cap_on': fps})      # before the file is changed
+        if not now:
+            return False
+        back = {n: v for n, v in old.items() if n not in want}
+        new = {n: str(v) for n, v in {**back, **want}.items() if n in now and now[n] != str(v)}
+        if new:
+            rs_write(new, path)
+        if back:
+            game.save_settings({'roblox_old': {n: v for n, v in old.items() if n in want}})
+        return True
+
+
 def flag_files(local=None):
     """ClientAppSettings.json in each Roblox version folder, and in *strap launchers' Modifications (copied in at launch)."""
     local = glob.escape(local or os.environ.get('LOCALAPPDATA') or os.path.expanduser(r'~\AppData\Local'))
@@ -335,13 +394,9 @@ def fps_apply(fps, path=SETTINGS, files=None):
     was = int(cfg().get('fps_cap_on') or 0)
     n = fps_flag(fps, was, files)
     try:
-        if fps and not was:             # Roblox's own frame rate setting, kept to put back
-            game.save_settings({'fps_cap_old': next((v for k, _, v in rs_read(path) if k == 'FramerateCap'), None)})
-        cap = fps or (cfg().get('fps_cap_old') if was else None)
-        if cap is not None:
-            rs_write({'FramerateCap': cap}, path)
+        roblox_set(fps=fps, path=path)
     except (OSError, ValueError):
-        pass                            # no settings file yet: the flag alone
+        pass                            # the flag alone
     game.save_settings({'fps_cap_on': fps})
     return n
 
@@ -355,7 +410,7 @@ def profiles(folder=PROFILES):
 
 def _profile(name, folder):
     if not isinstance(name, str) or not re.fullmatch(PROFILE_NAME, name.strip()):
-        raise ValueError('name it with letters and numbers, up to 40')
+        raise ValueError('use letters and numbers in the name, 40 at most')
     return os.path.join(folder, name.strip() + '.xml')
 
 
@@ -379,7 +434,7 @@ def _admin(exe, args):
     if not plat.WIN:
         raise PermissionError(multi_tools.NA)
     if ctypes.windll.shell32.ShellExecuteW(None, 'runas', exe, args, None, 0) <= 32:
-        raise PermissionError('Windows did not allow it')
+        raise PermissionError('Windows permission window closed')
 
 
 def clock_sync(admin=_admin):
@@ -420,13 +475,13 @@ def heap_now():
 def heap_value(v, kb):
     m = SHARED.search(v)
     if not m:
-        raise ValueError('the Windows value has no SharedSection, left alone')
+        raise ValueError('this PC has an unusual Windows setting, so nothing was changed')
     return v[:m.start(2)] + str(kb) + v[m.end(2):]
 
 
 def _reg_write(v, admin=_admin):
     if '"' in v or v.endswith('\\'):
-        raise ValueError('unexpected value, left alone')
+        raise ValueError('this PC has an unusual Windows setting, so nothing was changed')
     admin(os.path.join(SYS32, 'reg.exe'), 'add "HKLM\\%s" /v Windows /t REG_EXPAND_SZ /d "%s" /f' % (SUBSYS, v))
 
 
@@ -434,7 +489,7 @@ def heap_raise(kb=HEAP_KB, admin=_admin):
     """More room for windows (needs a restart). The first original value is kept for heap_restore."""
     v, now = heap_now()
     if v is None:
-        raise ValueError('could not read the Windows value')
+        raise ValueError('could not read a Windows setting')
     if now and now >= kb:
         return False
     new = heap_value(v, kb)
@@ -451,14 +506,14 @@ def heap_restore(admin=_admin):
         with open(HEAP_BAK, encoding='utf-8') as f:
             saved = f.read().strip()
     except OSError:
-        raise ValueError('no backup: it was never raised from here')
+        raise ValueError('nothing to undo: MMacro never changed it')
     m = SHARED.search(saved)            # a backup may hold the whole value: only its number counts
     kb = int(m.group(2)) if m else int(saved) if saved.isdigit() else 0
     if not 1024 <= kb <= HEAP_KB:
-        raise ValueError('the backup does not hold a heap size, left alone')
+        raise ValueError('the backup is damaged, so nothing was changed')
     v, _ = heap_now()
     if v is None:
-        raise ValueError('could not read the Windows value')
+        raise ValueError('could not read a Windows setting')
     _reg_write(heap_value(v, kb), admin)
     os.remove(HEAP_BAK)
 
@@ -471,7 +526,8 @@ def clients():
     out = []
     for p in psutil.process_iter(['name']):
         try:
-            if (p.info['name'] or '').lower() in game.CLIENT_EXES and p.pid != os.getpid() and game.mine(p.pid):
+            if (p.info['name'] or '').lower() in game.CLIENT_EXES and p.pid != os.getpid() and game.mine(p.pid) \
+                    and not game.studio_helper(p):
                 out.append(p)
         except psutil.Error:
             continue
@@ -494,7 +550,7 @@ def multi_repair(close, wait_s=3600, halt=None):
                     p.kill()
                 except psutil.Error:
                     pass
-        MI['say'] = 'Waiting for %d Roblox to close' % len(left) if left else 'Taking the guard'
+        MI['say'] = 'Waiting for %d Roblox windows to close' % len(left) if left else 'Getting ready'
         if time.monotonic() >= end or (halt and halt.is_set()):
             MI['say'] = 'Gave up: Roblox did not close'
             return False
@@ -505,7 +561,7 @@ def multi_repair(close, wait_s=3600, halt=None):
 
 def multi_start(close):
     if multi_ok():
-        return 'already working'
+        return 'several Roblox windows can already open'
     MI['say'] = 'Closing Roblox' if close else 'Waiting for Roblox to close'
     threading.Thread(target=multi_repair, args=(close, 30 if close else 3600), daemon=True).start()
     return MI['say']

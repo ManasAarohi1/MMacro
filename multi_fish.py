@@ -19,6 +19,7 @@ FRESH = (0, False, False, 0, None)
 ON = False
 FISHING = set()             # alt user ids fishing now: the CPU saver leaves them at full speed
 SAID = {'fish': ''}
+EACH = {}                   # alt name -> its part of SAID, for its row on the page
 SWAP_S = 0.05               # wait after a switch while reels take turns
 SWAP_MAX_S = 0.12           # switches slower than this on average: one catch at a time, turns lose fish
 BITE_EVERY_S = 0.1          # bite looks at the other windows while one reels
@@ -76,14 +77,14 @@ def bar_spots():
 def why_not(row, name, hwnds):
     """Why an alt can't fish now, or ''."""
     if not hwnds:
-        return 'no window'
+        return 'its window is not open'
     if not row or name in row['menu']:
-        return 'not in a server'
+        return 'it is not in a server yet'
     if multi_tools.iconic(hwnds[0]):
         return 'minimised'
     (_, _, cw, ch), s = game._client(hwnds[0])
     if ch / s < MIN_H:
-        return 'window too small (%dx%d, needs %d tall)' % (cw / s, ch / s, MIN_H)
+        return 'its window is too small (%dx%d, it must be %d tall)' % (cw / s, ch / s, MIN_H)
     return ''
 
 
@@ -117,8 +118,8 @@ class Pool:
                 f.wait_cast, f.recast = False, f.recast or (f.at_spot and not f.line_out)
             self.say('alts_gathered at_spot=%d of=%d then=fish_all' % (len(there) + main_there, len(alts) + 1))
             return ''
-        return 'Walking everyone to the spot, %d of %d there%s; ' % (len(there) + main_there, len(alts) + 1,
-                                                                   ', %d alts still joining' % coming if coming else '')
+        return 'Walking to the fishing spot, %d of %d are there%s; ' % (len(there) + main_there, len(alts) + 1,
+                                                                   ', %d alts are still joining' % coming if coming else '')
 
     def credit(self, f, seen):
         """Time away from this window (others walking, selling, a merchant) is added to its cast: not a missed bite."""
@@ -140,15 +141,27 @@ class Pool:
             why = why_not(where.get(name), name, hwnds)
             if why:
                 words.append('%s: %s' % (name, why))
-                coming += why in ('no window', 'not in a server')     # still starting or joining
+                EACH[name] = 'Not fishing: %s' % why
+                coming += why in ('its window is not open', 'it is not in a server yet')     # still starting or joining
             else:
                 out.append((uid, name, run, hwnds[0]))
         return out, words, coming
+
+    def park(self, uid, wait):
+        """wait: this alt lands its fish and doesn't cast again until its items are used. True once its line is in."""
+        f = (self.alts.get(uid) or {}).get('f')
+        if f is None or uid not in FISHING:         # FISHING leaves out a minimised one
+            return True
+        if f.pause and not wait:
+            f.recast = f.at_spot and not f.line_out
+        f.pause = wait
+        return not (f.at_spot and f.line_out)
 
     def turn(self, busy, catching, names):
         """One look at each alt that can fish, acting on any that needs it; one walk to the spot per turn."""
         global FISHING
         self.main_seen = time.monotonic()
+        EACH.clear()
         ready, words, coming = self.ready(names)
         FISHING = {uid for uid, _, _, _ in ready}
         for uid in set(self.alts) - set(multi_accounts.RUN):
@@ -166,6 +179,7 @@ class Pool:
             if not game.ABORT and not catching() and time.monotonic() >= a['rest'] and not (walks and walked):
                 walked = self.step(uid, a, busy, catching) and walks or walked
             words.append('%s: %d caught' % (name, a['f'].caught if a['f'] else 0))
+            EACH[name] = '%d fish' % (a['f'].caught if a['f'] else 0)
         SAID['fish'] = self.gathered(ready, coming) + '; '.join(words)
         if self.gather:
             time.sleep(0.5)                 # nobody is fishing yet: no need to spin

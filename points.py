@@ -190,7 +190,12 @@ def forget(name=None):
 def _spot(by, w):
     """Where sight found `by` at this window size, or None. A spot found against other stored boxes is stale."""
     at, a = _spots().get(_key(w), {}).get(by), rule_box(by)
-    return at if at and a and len(at) > 3 and at[3] == a[2] - a[0] else None
+    if not (at and a and len(at) > 3 and at[3] == a[2] - a[0]):
+        return None
+    if by == 'fishingMinigameResultHeaderLabel':        # always centred; junk's longer title looks 20 px off
+        x0, _, cw, _ = game.client_rect(w)
+        at = [((a[0] + a[2]) / 2 - x0) / cw, *at[1:]]
+    return at
 
 
 def box(name):
@@ -328,10 +333,10 @@ def centre(name):
     return None if b is None else ((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)
 
 
-def click(name, settle=0.3):
+def click(name, settle=0.3, hover=game.MOVE_DELAY_S, travel=game.GLIDE_S):
     """Click a button's middle. False if there's no window or Roblox won't come forward."""
     c = centre(name)
-    if c is None or not game.click(*c, park=False):
+    if c is None or not game.click(*c, park=False, settle=hover, travel=travel):
         return False
     game.paced(settle)
     return True
@@ -351,6 +356,8 @@ def choice(colour):
     r, g, bl = rgb[..., 0], rgb[..., 1], rgb[..., 2]
     main, a, c = (g, r, bl) if colour == 'green' else (r, g, bl)
     mask = (main >= 120) & (main > a + 40) & (main > c + 40)
+    if colour == 'red':
+        mask &= g < bl + 40                             # an orange choice is not Leave
     if mask.sum() < 30:
         return None
     # biggest patch only: an aura glow can't drag it
@@ -421,25 +428,46 @@ def talk_up():
     name_img, hold_img = (game.grab(p) for p in parts)
     hold = ' '.join(merchant.read_lines(cv2.resize(hold_img, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)))
     # every talk box shows "Click to skip."; a name read alone is mostly the Fishing window's title or place line
-    if not (game.fuzzy_has(hold, 'skip') or game.fuzzy_has(hold, 'click to skip')):
+    if not (game.fuzzy_has(hold, 'skip') or game.fuzzy_has(hold, 'click to skip')) and not (
+            choice('red') and any(game.fuzzy_same(c[0], 'leave') for c in merchant.choices())):     # tiny in small windows
         return ''
     words = [w for w in re.findall(r"[A-Za-z']{3,}", ' '.join(merchant.read_lines(name_img)))
              if game.fold(w) not in BEHIND]
     return ' '.join(words) or '?'
 
 
-def skip_talk(say=print, tries=8):
-    """Click through a talk box left up (one with no choices can cover the Fish button and block talking to an NPC). True if one was."""
+BYE = ('leave', 'bye', 'goodbye', 'nevermind', 'later', 'maybelater', 'notnow', 'nothanks', 'cancel', 'close')
+
+
+def way_out(rows):
+    """Where the talk choice that only ends the talk is: by its words, else the red one. None if there isn't one."""
+    for text, x, y in rows:
+        if any(game.fuzzy_same(text, w) for w in BYE):
+            return x, y
+    if game.roll_choice(game.grab(game.client_box((0.30, 0.80, 0.70, 0.90)))):
+        return None                                 # that red may be a rolled aura's Delete
+    return choice('red')
+
+
+def skip_talk(say=print, tries=8, halt=lambda: False):
+    """Close a talk box left up, whoever it belongs to: skip its lines, then press only the choice that leaves.
+    An open one covers Fish and blocks every other talk. True if one was up."""
+    import merchant
     name = talk_up()
     if not name:
         return False
     l, t, r, bottom = box('dialogueSkipDialogue')
     at = (round(l + 0.85 * (r - l)), (t + bottom) // 2)     # its right side, off our Fish button
     for n in range(tries):
-        if game.ABORT:                              # Stop: no more clicks
+        if game.ABORT or halt():                    # no more clicks
             return True
-        if dialogue_up():
-            leave_dialogue(skip=True)
+        rows = merchant.choices()
+        bye = way_out(rows)
+        if bye:
+            game.click(*bye, park=False)
+        elif n >= 2 and (not rows or len(rows) == 1 and not merchant.SHOP.search(rows[0][0])):
+            # skipped twice: a lone choice ends it ("..." doesn't read)
+            click('dialogueChoice[1 of 1]', 0)
         else:
             game.click(*at, park=False)
         time.sleep(0.7)

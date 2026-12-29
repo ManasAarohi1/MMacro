@@ -27,10 +27,10 @@ def why_not(f=None):
     """Plain words on what is missing, '' when Background mode can start."""
     f = f or facts()
     if not f['server']:
-        return ('Background mode needs gamescope or Xephyr (a Wayland desktop uses its own Xwayland). Install one '
-                'with your package manager (for example: sudo apt install xserver-xephyr), then press Start again.')
+        return ('Background Mode needs gamescope or Xephyr (a Wayland desktop uses its own Xwayland). Install one '
+                'with the package manager (for example: sudo apt install xserver-xephyr), then press Start again.')
     if not f['sober']:
-        return 'Background mode needs Sober (Roblox for Linux). Install it from sober.vinegarhq.org, then press Start again.'
+        return 'Background Mode needs Sober (Roblox for Linux). Install it from sober.vinegarhq.org, then press Start again.'
     return ''
 
 

@@ -189,7 +189,7 @@ def find(img, name, pxs, box=None, plane=None, ring=False):
         x0, y0 = max(0, int(box[0])), max(0, int(box[1]))
         img = img[y0:max(y0, int(np.ceil(box[3]))), x0:max(x0, int(np.ceil(box[2])))]
     top = (-1.0, None, None)
-    if img.size == 0:
+    if img.size == 0 or min(pxs) <= 0:      # Roblox closing: its window has no size
         return top
     f = min(1.0, BIG / min(pxs))
     g = plane(img) if plane else np.ascontiguousarray(img.max(axis=2), np.float32)

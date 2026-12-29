@@ -14,9 +14,9 @@ def make(app, args):
     if not isinstance(wrong, str):
         raise ValueError('wrong is text')
     if len(wrong.strip()) < MIN:
-        raise ValueError('Say what went wrong in at least %d characters' % MIN)
+        raise ValueError('Describe the problem in at least %d characters' % MIN)
     if len(wrong) > MAX:
-        raise ValueError('Keep it under %d characters' % MAX)
+        raise ValueError('Use under %d characters' % MAX)
     if getattr(app, 'report', {}).get('state') == 'sending':
         raise ValueError('Still sending the last report')
     m = mod(app)
@@ -30,7 +30,7 @@ def make(app, args):
 
     def go():
         try:
-            app.report = {'state': 'sent', 'text': 'Sent as report #%d. Thanks!' % bugreport.send(path, m.VERSION)}
+            app.report = {'state': 'sent', 'text': 'Sent as report #%d' % bugreport.send(path, m.VERSION)}
         except OSError as e:
             keep(app, path, 'Could not send it: %s. ' % e)
     threading.Thread(target=go, daemon=True).start()

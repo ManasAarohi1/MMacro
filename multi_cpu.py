@@ -17,6 +17,7 @@ import multi_accounts
 import multi_fish
 import multi_scope
 import multi_tools
+import multi_windows
 
 CYCLE_S = 0.1               # one pause + run cycle
 PLAN_S = 1.0                # who and how much: rechecked this often
@@ -85,29 +86,53 @@ def _quit():
 atexit.register(_quit)
 
 
-def cycle(targets, wait):
-    """One CYCLE_S: every target paused, each let go after its percent of the cycle. All running on return."""
+def turns(targets):
+    """One cycle as [(when 0-1, resume or suspend, pid)]. Each alt's running time starts where the one before it ended,
+    so they take turns and the load stays even."""
+    out, at = [], 0.0
+    for pid, pct in targets.items():
+        end = at + 1 - pct / 100
+        if end <= 1:
+            out += [(0.0, suspend, pid), (at, resume, pid)] if at else []
+            out.append((end, suspend, pid))
+        else:                                   # runs over into the start of the cycle
+            out += [(end - 1, suspend, pid), (at, resume, pid)]
+        at = end % 1
+    return sorted(out, key=lambda t: t[0])
+
+
+def cycle(targets):
+    """One CYCLE_S: every target paused for its percent of it, in turns. All running on return."""
+    t0 = time.perf_counter()               # monotonic moves in 16 ms steps on Windows
     try:
-        with _lock:
-            for pid in targets:
-                if not _closing and pid not in _frozen and suspend(pid):
-                    _frozen.add(pid)
-        t0 = time.monotonic()
-        for pid, pct in sorted(targets.items(), key=lambda kv: kv[1]):
-            wait(t0 + CYCLE_S * pct / 100 - time.monotonic())
+        for when, do, pid in turns(targets):
+            left = t0 + CYCLE_S * when - time.perf_counter()
+            if left > 0:
+                time.sleep(left)                # exact to about 1 ms; an Event's wait on Windows can be 16 ms late
             with _lock:
-                if pid in _frozen:
+                if do is resume and pid in _frozen:
                     resume(pid)
                     _frozen.discard(pid)
-        wait(t0 + CYCLE_S - time.monotonic())
+                elif do is suspend and not _closing and pid not in _frozen and suspend(pid):
+                    _frozen.add(pid)
+        time.sleep(max(0.0, t0 + CYCLE_S - time.perf_counter()))
     finally:
         resume_all()
 
 
 def pct_of(cfg, key):
     pct = max(0, min(95, int(cfg.get(key, DEFAULTS[key]) or 0)))
-    fps = max(0, min(60, int(cfg.get('multi_cpu_min_fps', DEFAULTS['multi_cpu_min_fps']) or 0)))
-    return min(pct, 100 - fps * 100 // 60) if fps else pct      # a 60 FPS window keeps at least `fps`
+    top = min(60, multi_windows.run_fps(cfg) or 60)             # what the window runs at when never paused
+    fps = max(0, min(top, int(cfg.get('multi_cpu_min_fps', DEFAULTS['multi_cpu_min_fps']) or 0)))
+    return min(pct, 100 - fps * 100 // top) if fps else pct     # it keeps at least `fps`
+
+
+def front_pid():
+    """The program in front: an alt using items, an action or Anti-AFK right now runs unpaused."""
+    pid = wintypes.DWORD()
+    if plat.WIN:
+        game.u32.GetWindowThreadProcessId(game.foreground_hwnd(), ctypes.byref(pid))
+    return pid.value
 
 
 def _has_name(run, name):
@@ -156,9 +181,9 @@ def plan(alts, cfg, now=None):
             pct = pct_of(cfg, 'multi_cpu_menu_pct' if menu else 'multi_cpu_game_pct')
             if pct:
                 out[run['pid']] = pct
-    words = 'Limiting %d of %d alts' % (len(out), len(runs))
+    words = 'Slowing down %d of %d alts' % (len(out), len(runs))
     if waiting:
-        words += ', %d waiting for their name in the log' % waiting
+        words += ', %d still signing in' % waiting
     if held:
         words += ', %d at full speed for a biome or merchant' % held
     return out, ingame, words
@@ -189,7 +214,6 @@ def loop(app, halt, say):
     for r in list(multi_accounts.RUN.values()):     # a client left paused when MMacro was killed mid-cycle
         if game._same_client(r):
             resume(r['pid'])
-    wait = lambda s: halt.wait(max(0.0, s))
     targets, next_plan, next_edge, closed = {}, 0.0, 0.0, 0
     try:
         while not halt.is_set():
@@ -199,18 +223,19 @@ def loop(app, halt, say):
                 try:
                     targets, ingame, words = plan(app.alts, cfg)
                 except Exception as e:
-                    targets, ingame, words = {}, {}, 'Stopped after an error'
+                    targets, ingame, words = {}, {}, 'Stopped because of an error'
                     say('ERROR cpu_plan_failed type=%s msg="%s"' % (type(e).__name__, e))
                 if not cfg.get('multi_cpu_on'):
                     targets, words = {}, 'Off'
                 if cfg.get('multi_cpu_edge') and time.monotonic() >= next_edge:
                     next_edge = time.monotonic() + EDGE_S
                     closed += close_edge(ingame)
-                STATE['status'] = words + (', %d web helpers closed' % closed if closed else '')
+                STATE['status'] = words + (', %d extra browser processes closed' % closed if closed else '')
             if targets:
-                cycle(targets, wait)
+                front = front_pid()
+                cycle({p: v for p, v in targets.items() if p != front})
             else:
-                wait(0.5)
+                halt.wait(0.5)
     finally:
         resume_all()
         STATE['status'] = ''

@@ -4,6 +4,7 @@ import copy
 import difflib
 import gc
 import hashlib
+import os
 import re
 import time
 
@@ -13,6 +14,8 @@ import numpy as np
 import autocorrect
 import game
 import points
+
+os.environ.setdefault('ORT_DISABLE_TELEMETRY', '1')      # the screen reader's engine sends usage data to Microsoft
 
 KNOWN_ITEMS = [
     "Void Coin", "Lucky Penny", "Gear A", "Gear B", "Mixed Potion",
@@ -44,6 +47,7 @@ SLOTS = 5
 TELEPORT_S = 3.0         # after Use, until in talk range
 SHOP_WAIT_S = 8.0        # dialogue slides off, fade out and back
 MESSAGE = (0.275, 0.835, 0.725, 0.865)    # answer line: green bought, red errors
+SHOP = re.compile(r'(?i)[s5$][hn][o0a]p|open')
 TIER = re.compile(r'(?i)(?:un)?c[o0]mm[o0]n|r[ao]re|ep[il1]c|legend[ao]ry|myth[il1]c[ao]l')
 OCR_THREADS = 2          # as accurate as 4, less CPU
 
@@ -301,17 +305,26 @@ def shop_up():
         not points.dialogue_up() or any(slot_item(i, KNOWN_ITEMS) for i in (1, SLOTS)))
 
 
-def shop_spot(at):
-    """Where the choice saying Shop is, read off the choices row. `at` if nothing reads, None if no Shop."""
+def choices():
+    """The dialogue choices that read, as (text, x, y). Picked by what they say: Mari's talk choice is green too."""
     b = points.box('dialogueChoicesFrame')
     img = None if b is None else game.grab(b)
     if img is None or img.size == 0:
-        return at
+        return []
+    img = cv2.resize(img, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
     result, _ = reader()(np.ascontiguousarray(img[..., ::-1]), use_cls=False)
-    for quad, text, _ in result or []:
-        if re.search(r'(?i)s[hn][o0a]p|open', text):
-            return int(b[0] + sum(p[0] for p in quad) / 4), int(b[1] + sum(p[1] for p in quad) / 4)
-    return None if result else at
+    return [(text, int(b[0] + sum(p[0] for p in quad) / 8), int(b[1] + sum(p[1] for p in quad) / 8))
+            for quad, text, _ in result or [] if text.strip() and not game.fuzzy_has(text, 'automatically rejoin')]
+
+
+def shop_at(rows):
+    """Where the choice saying Shop is, or None."""
+    return next(((x, y) for text, x, y in rows if SHOP.search(text)), None)
+
+
+def asking():
+    """Choices up: green and red together, or one that reads Shop (whatever its colour)."""
+    return points.dialogue_up() or shop_at(choices()) is not None
 
 
 def press(at, slow):
@@ -329,7 +342,7 @@ def press(at, slow):
 def gone(seconds, halt):
     """True once the choices leave (a taken click clears them at once; a busy PC draws it late)."""
     end = time.perf_counter() + seconds * game.LIMIT
-    while points.dialogue_up():
+    while asking():
         if time.perf_counter() > end or not nap(0.1, halt):
             return False
     return True
@@ -343,27 +356,31 @@ def open_shop(halt, say=print):
             return False
         if go > 1 and shop_up():                        # a late click opened it after all
             return True
-        if go == 1 or not points.dialogue_up():         # first E always: scenery can look like the choices
+        if go == 1 or not asking():                     # first E always: scenery can look like the choices
             game.down('e')
             time.sleep(0.1)
             game.up('e')
             if not nap(1.0 * go, halt):
                 return False
         for _ in range(3):
-            if points.dialogue_up():
+            if asking():
                 break                                   # choices up: a click could pick one
             points.click('dialogueSkipDialogue', 0.3)
-        else:                                           # a thank-you (a delivery handed in) ends on a lone choice
-            points.click('dialogueChoice[1 of 1]', 0.3)
+        else:
+            rows = choices()
+            if len(rows) <= 1 and not shop_at(rows):    # a thank-you (a delivery handed in) ends on a lone choice
+                points.click('dialogueChoice[1 of 1]', 0.3)
         if not nap(0.8 * go, halt):
             return False
-        at = points.choice('green') if points.dialogue_up() else None
-        if at is not None and lost:                     # a lost click: was it really Shop?
-            at = shop_spot(at)
-            if at is None:
-                say('WARN open_shop_wrong_choice attempt=%d/4' % go)
-                points.leave_dialogue()
-                continue
+        rows = choices()
+        at = shop_at(rows)
+        if at is None and not rows and points.dialogue_up():
+            at = points.choice('green')                 # nothing reads: go by colour
+        if at is None and rows:                         # never click a talk choice: leave and talk again
+            say('WARN open_shop_wrong_choice attempt=%d/4 read="%s"'
+                % (go, ' / '.join(t for t, _, _ in rows).replace('"', "'")[:120]))
+            points.skip_talk(say, halt=halt) or points.leave_dialogue()
+            continue
         if at is None:
             say('WARN open_shop_choice_missing attempt=%d/4' % go)
             continue
@@ -546,6 +563,8 @@ def buy(slot, item, amount, names, halt, say=print):
             n = min(box_number(), n or 10 ** 6) // 2      # count must drop, whatever the box reads
             if n < 1:
                 break
+        elif got == 'error' and n != 1 and retries < 1:     # refused twice: some items (Lucky Penny) sell one at a time
+            n = max(1, min(box_number(), n or 10 ** 6) // 2)
         elif got in ('sold', 'limit') or retries < 1:   # one retry for a lost click or error
             break
         else:

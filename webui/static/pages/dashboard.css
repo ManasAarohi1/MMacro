@@ -18,10 +18,10 @@
 .now-stats dd { margin: 0; font-size: 28px; }
 
 .auto-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 8px; }
-.tg { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border-radius: 8px; background: var(--bg);
+.tg { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px; border-radius: 8px; background: var(--bg);
   border: 1px solid var(--line-soft); font-size: 13.5px; cursor: pointer; transition: border-color var(--fast); }
 .tg:hover { border-color: var(--line-strong); }
-.tg span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tg span { flex: 1; min-width: 0; line-height: 1.25; }
 .tg.off span { color: var(--dim); }
 
 .rb { display: grid; grid-template-columns: 8px 1fr auto; gap: 10px; align-items: center; height: 36px;

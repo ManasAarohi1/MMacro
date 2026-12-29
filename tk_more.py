@@ -5,178 +5,202 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog
 
+import multi_hooks
 import plat
+import warn
 
 WIN, MAC = 'win', 'mac'             # a row only one system has
-SKIP = {'bg_rdp', 'multi_hook_sinister'}        # the web page has no control for these either
+SKIP = {'bg_rdp'}        # the web page has no control for this either
 
 # page -> [(card title, [row, ...])]. A row is (setting, label, hint[, system]) or ('!', label, action, args[, system]).
 CARDS = {
     'macro': [
-        ('Background mode', [
-            ('bg_on', 'Background mode', 'MMacro plays Roblox in its own window, so you can use your PC at the same time'),
-            ('!', 'Before you start', 'background.check', {}),
-            ('!', 'Show Roblox window', 'background.show', {}),
-            ('bg_rdp_user', 'Account', 'The second account of this Mac that plays Roblox', MAC),
-            ('bg_self', 'Sign in myself', 'On: MMacro keeps no Windows password, and Windows asks you to sign in each '
-             'time the Roblox window opens. Off: Start asks for the password once', WIN),
-            ('!', 'Save Windows password', 'background.password', {'which': 'first', 'ask': ('text', 'Your Microsoft '
+        ('Background Mode', [
+            ('bg_on', 'Background Mode', 'Roblox runs in its own window, so the PC stays free to use'),
+            ('!', 'PC Check', 'background.check', {}),
+            ('!', 'Show the Roblox Window', 'background.show', {}),
+            ('bg_rdp_user', 'Mac Account', 'The second account on this Mac that plays Roblox', MAC),
+            ('bg_self', 'Manual Sign-In', 'On: type the Windows password each time the Roblox window opens. Off: type '
+                                          'it once and Windows remembers it', WIN),
+            ('!', 'Save Windows Password', 'background.password', {'which': 'first', 'ask': ('text', 'Your Microsoft '
              'account password, not your PIN. Windows keeps it encrypted and it is never sent anywhere.', '•')}, WIN),
-            ('bg_size', 'Window size', 'How big the Roblox window is'),
-            ('bg_swap', 'Pause RDPWrapKit', 'An older way. Off: Background mode uses RDPWrapKit instead', WIN),
-            ('bg_second_on', 'Second account', 'Plays another Roblox account in a second window. It needs a second '
-             'Windows user on this PC with MMacro set up in it. Most people don\'t need this', WIN),
-            ('bg_second', 'The other Windows account', None, WIN),
-            ('!', 'Save its Windows password', 'background.password', {'which': 'second', 'ask': ('text', 'The Windows '
+            ('bg_size', 'Window Size', 'Size of the Roblox window'),
+            ('bg_swap', 'Pause RDPWrapKit', 'Only if you have RDPWrapKit. Off: Background Mode uses RDPWrapKit', WIN),
+            ('bg_second_on', 'Second Roblox Window', "Plays another Roblox account in a second window. It needs a second "
+                                               "Windows user on this PC with MMacro set up in it. Most people "
+                                               "don't need this", WIN),
+            ('bg_second', 'Second Windows Account', None, WIN),
+            ('!', 'Save Its Windows Password', 'background.password', {'which': 'second', 'ask': ('text', 'The Windows '
              'password of the other account.', '•')}, WIN),
-            ('bg_second_multi', 'Multi macro in that window', 'On: the accounts you give that window on the Accounts '
-             'page play there too. Off: that window plays one account', WIN),
-            ('bg_per_window', 'Accounts per window', None, WIN),
-            ('!', 'Split accounts over the windows', 'alts_split', {}, WIN),
+            ('bg_second_multi', 'Multi Macro in the Second Window', 'On: also plays the alts picked for it on the '
+                                                                    'Accounts page. Off: plays one account', WIN),
+            ('bg_per_window', 'Accounts per Window', None, WIN),
+            ('!', 'Split Accounts Between the Windows', 'alts_split', {}, WIN),
         ]),
     ],
     'fishing': [
-        ('Fishing shop and VIP+', [
-            ('vip_plus', 'VIP+', 'Turn on if you own VIP+ (Auto Fischl buys its cards)'),
-            ('fish_shop_on', 'Auto buy', 'Buys the items below from Flarg once per restock'),
-            ('fish_shop', 'Items to buy', 'One per line: the item name, then "= amount" if not all of them'),
-            ('!', 'Fish path: import .ahk', 'fishing.import_path', {'part': 'fish', 'ask': ('file',)}),
-            ('!', 'Fish path: use built-in', 'fishing.clear_path', {'part': 'fish'}),
-            ('!', 'Sell path: import .ahk', 'fishing.import_path', {'part': 'sell', 'ask': ('file',)}),
-            ('!', 'Sell path: use built-in', 'fishing.clear_path', {'part': 'sell'}),
+        ('Fishing Shop and VIP+', [
+            ('vip_plus', 'VIP+', 'Only with VIP+ owned. Auto Fischl Shop also buys its cards'),
+            ('fish_shop_on', 'Auto Buy From Flarg', 'Buys the items below on each restock'),
+            ('fish_shop', 'Items to Buy', 'One item per line. Add "= amount" to buy only some of them'),
+            ('!', 'Walk to the Fishing Spot: Use .ahk File', 'fishing.import_path', {'part': 'fish', 'ask': ('file',)}),
+            ('!', 'Walk to the Fishing Spot: Use Default', 'fishing.clear_path', {'part': 'fish'}),
+            ('!', 'Walk to Flarg: Use .ahk File', 'fishing.import_path', {'part': 'sell', 'ask': ('file',)}),
+            ('!', 'Walk to Flarg: Use Default', 'fishing.clear_path', {'part': 'sell'}),
         ]),
     ],
     'items': [
-        ('Crafting, quests and Fischl', [
-            ('craft_buy_lucky', 'Buy Lucky Potions', 'After each Heavenly Potion, walks to Flarg and buys the next lot. '
-             'Off: uses the Lucky Potions already in your bag, and Auto fishing is not needed'),
-            ('quest_break_biomes', 'Breakthrough biomes', 'Quest Board'),
-            ('quest_res_biomes', 'Resonance biomes', 'Quest Board'),
-            ('quest_cap_on', 'Visit cap', 'Waits at least this long between board visits, unless a quest is ready to claim'),
-            ('quest_cap_min', 'Minutes between visits', None),
-            ('fischl_skip', 'Fischl: never buy', 'Buys every item he sells except these'),
-            ('fischl_points', 'Fischl: pay with Points', 'These are paid with dark points, the rest with Coins'),
+        ('Crafting, Quests and Fischl', [
+            ('craft_buy_lucky', 'Buy Lucky Potions', 'Buys from Captain Flarg for the next Heavenly Potion. Needs Auto '
+                                                     'Fishing. Off: uses Lucky Potions already owned'),
+            ('quest_break_biomes', 'Breakthrough Biomes', 'Quest Board: these quests for these biomes only. None = '
+                                                          'every biome'),
+            ('quest_res_biomes', 'Resonance Biomes', 'Quest Board: these quests for these biomes only. None = every '
+                                                     'biome'),
+            ('quest_cap_on', 'Limit Quest Board Visits', 'Waits between visits, unless a quest is ready to claim'),
+            ('quest_cap_min', 'Minutes Between Visits', None),
+            ('bless_every', 'Obby Blessing: Run Every', 'Minutes. The blessing takes about 2 minutes to come back'),
+            ('bless_biomes', 'Obby Blessing: Only in These Biomes', 'None = never runs'),
+            ('fischl_skip', 'Fischl Shop: Never Buy', 'Buys everything Fischl sells except these'),
+            ('fischl_points', 'Fischl Shop: Pay With Points', 'These cost dark points. The rest cost coins'),
         ]),
     ],
     'merchant': [
-        ('Eden', [('eden_leave', 'Leave limbo in', 'Biomes')]),
+        ('Eden', [('eden_leave', 'Leave Limbo for These Biomes', 'Rolls in the main world while one of these is on, '
+                                                                 'then back to limbo')]),
     ],
     'discord': [
-        ('Biome pings', [
-            ('biome_pings', 'Biome pings', 'Per biome: off, post, everyone, or user ids (commas, & before a role id). '
-             'Unlisted: @everyone for Glitched, Dreamspace and Cyberspace, post the rest'),
-            ('merchant_pings', 'Merchant pings', 'Per merchant (Rin, Mari, Jester, Boss, Sinister P.): off, post, '
-             'everyone, or ids. Unlisted: post'),
+        ('Biome Pings', [
+            ('biome_pings', 'Biome Pings', 'For each biome: off, post (a message without a ping), everyone, or '
+                                           'Discord IDs with commas between them (& before a role ID). Not in the '
+                                           'list: @everyone for Glitched, Dreamspace and Cyberspace, post for the '
+                                           'rest'),
+            ('merchant_pings', 'Merchant Pings', 'For each merchant (Rin, Mari, Jester): off, post, '
+                                                 'everyone, or Discord IDs. Not in the list: post'),
         ]),
-        ('Remote bot', [
-            ('bot_on', 'Remote bot on', 'Runs while MMacro is open'),
-            ('bot_token', 'Bot token', 'From the Discord Developer Portal'),
-            ('bot_owner', 'Discord user ids', 'Blank = the bot\'s owner. Commas between ids'),
-            ('summary_on', 'Send a summary', None),
-            ('summary_min', 'Summary every', 'Minutes'),
-            ('summary_hook', 'Summary to the webhook', None),
-            ('summary_bot', 'Summary to the remote bot', 'Your DMs or the channel set with /alerts'),
-            ('bot_stuck', 'Stuck alert', 'A ping with a picture and a Rejoin button when Roblox has not changed for '
-             'this many minutes'),
-            ('bot_stuck_min', 'Stuck minutes', None),
+        ('Discord Bot', [
+            ('bot_on', 'Discord Bot', 'Works while MMacro is open'),
+            ('bot_token', 'Bot Token', 'From the Discord Developer Portal. Never share it'),
+            ('bot_owner', 'Allowed Users', "Discord user IDs with commas between them. Empty = only the bot's owner"),
+            ('summary_on', 'Summary Messages', None),
+            ('summary_min', 'Summary Every', 'Minutes'),
+            ('summary_hook', 'Send to Webhook', None),
+            ('summary_bot', 'Send to Discord Bot', 'To your DMs, or the channel set with /alerts'),
+            ('bot_stuck', 'Frozen Alert', 'Pings with a picture and a Rejoin button when Roblox looks frozen'),
+            ('bot_stuck_min', 'Minutes Before the Frozen Alert', None),
         ]),
     ],
     'accounts': [
-        ('Starting alts', [
-            ('multi_gate', 'Wait for each to join', 'The next alt starts once the last one is in the server'),
-            ('multi_gate_s', 'Most seconds to wait', None),
-            ('multi_first_s', 'Seconds before the first alt', None),
-            ('multi_join_s', 'Seconds to get in', 'An alt that takes longer starts again'),
-            ('multi_offline_s', 'Quiet seconds', 'Restarts an alt whose Roblox log is quiet this long, 0 = off. '
-             'Careful: a quiet alt can still be fine'),
-            ('multi_inactive_s', 'Seconds without status', 'Restarts an alt with no status this long, 0 = off'),
-            ('multi_menu_min', 'Minutes in the menu', 'Restarts an alt left in the menu this long, 0 = off'),
-            ('multi_one_server', 'One alt per public server', None),
-            ('multi_cap_limit', 'Failed starts before a flag', '0 = never flag'),
-            ('multi_close_h', 'Hours before closing', 'Closes every alt after this long, 0 = never'),
-            ('multi_close_warn_min', 'Warn before', 'Minutes before closing to post a warning'),
-            ('multi_close_ping', 'Discord user ID', 'Pinged in that warning'),
-            ('!', 'Pause starting alts', 'launch_pause', {'on': True}),
-            ('!', 'Go on starting alts', 'launch_pause', {'on': False}),
-            ('!', 'Close every alt', 'launch_close_all', {'sure': 'Close every alt window?'}),
-            ('!', 'Close leftover Roblox windows', 'launch_orphans', {'sure': 'Close Roblox windows no alt owns?'}),
+        ('Stop and Optimization', [
+            ('multi_stop', 'Alts After Stop', 'If left open, Anti-AFK stops and they can be kicked'),
+            ('!', 'Optimization: Off', 'load_set', {'level': 'normal'}),
+            ('!', 'Optimization: Balanced', 'load_set', {'level': 'balanced'}),
+            ('!', 'Optimization: Max', 'load_set', {'level': 'max'}),
         ]),
-        ('One alt or all', [
-            ('!', 'Start', 'admin_start', {'ask': ('alts',)}),
+        ('Opening Alts', [
+            ('multi_gate', 'Open One at a Time', 'Waits for each alt to join before the next'),
+            ('multi_gate_s', 'Longest Wait (Seconds)', None),
+            ('multi_first_s', 'Wait Before the First Alt (Seconds)', None),
+            ('multi_join_s', 'Join Time Limit (Seconds)', 'Restarts an alt that has not joined in time'),
+            ('multi_offline_s', 'No Activity Limit (Seconds)', 'Restarts an alt with no activity for this long. 0 = '
+                                                               'off. Can also restart a working alt, so do not set it '
+                                                               'too low'),
+            ('multi_inactive_s', 'Loading Time Limit (Seconds)', 'Restarts an alt that joined but is not in game after '
+                                                                 'this long. 0 = off'),
+            ('multi_menu_min', 'Title Screen Time Limit (Minutes)', 'Restarts an alt stuck there this long. 0 = off'),
+            ('multi_one_server', 'One Alt per Public Server', None),
+            ('multi_cap_limit', 'Max Join Tries', 'Failed tries in a row before MMacro stops trying the alt. 0 = never'),
+            ('multi_close_h', 'Close Alts After (Hours)', '0 = never'),
+            ('multi_close_warn_min', 'Discord Warning', 'Minutes before closing to send a Discord message'),
+            ('multi_close_ping', 'Discord Ping', 'Discord user ID for that message'),
+            ('!', 'Pause Alts', 'launch_pause', {'on': True}),
+            ('!', 'Resume Alts', 'launch_pause', {'on': False}),
+            ('!', 'Close All Roblox', 'launch_close_all', {'sure': 'Close every Roblox window, main account included?'}),
+            ('!', 'Close Leftover Roblox Windows', 'launch_orphans', {'sure': 'Close Roblox windows that are not one '
+                                                                              'of your alts?'}),
+        ]),
+        ('One Alt or All', [
+            ('!', 'Open', 'admin_start', {'ask': ('alts',)}),
             ('!', 'Restart', 'admin_restart', {'ask': ('alts',)}),
             ('!', 'Close', 'admin_close', {'ask': ('alts',)}),
-            ('!', 'Show window', 'admin_show', {'ask': ('alts',)}),
-            ('!', 'Hide window', 'admin_hide', {'ask': ('alts',)}),
-            ('!', 'Turn on', 'admin_enable', {'ask': ('alts',)}),
-            ('!', 'Turn off', 'admin_disable', {'ask': ('alts',)}),
-            ('!', 'Clear flags', 'admin_clear', {'ask': ('alts',)}),
-            ('!', 'Back up the accounts', 'admin_backup', {}),
-            ('!', 'Open the backups folder', 'admin_backups_open', {}),
+            ('!', 'Show Window', 'admin_show', {'ask': ('alts',)}),
+            ('!', 'Hide Window', 'admin_hide', {'ask': ('alts',)}),
+            ('!', 'Turn On', 'admin_enable', {'ask': ('alts',)}),
+            ('!', 'Turn Off', 'admin_disable', {'ask': ('alts',)}),
+            ('!', 'Clear Problems', 'admin_clear', {'ask': ('alts',)}),
+            ('!', 'Back Up Alts', 'admin_backup', {}),
+            ('!', 'Open the Backups Folder', 'admin_backups_open', {}),
         ]),
-        ('Alts in Sol\'s RNG', [
-            ('multi_sol_items', 'Auto SC + BR on alts', None),
-            ('multi_sol_skip', 'Not on these alts', None),
-            ('multi_sol_chat', 'Merchants from alt chat', None),
-            ('multi_fish', 'Alts fish too', None),
-            ('multi_fish_vip', 'Alts with VIP', 'The rest walk at the slower no-VIP speed'),
+        ('Alt Features', [
+            ('multi_sol_sc', 'Auto Strange Controller (SC)', 'Each alt uses one whenever it is ready'),
+            ('multi_sol_skip_sc', 'Alts Without SC', None),
+            ('multi_sol_br', 'Auto Biome Randomizer (BR)', 'Each alt uses one whenever it is ready'),
+            ('multi_sol_skip_br', 'Alts Without BR', None),
+            ('multi_items', 'Other Items', 'Other items alts use. For each one: id (any word, different for each), '
+                                           'item (its name), amount, every (minutes), only (biomes in capitals, empty '
+                                           '= any), accounts (alt IDs in quotes, empty = all), on'),
+            ('multi_fish', 'Auto Fishing on Alts', None),
+            ('multi_fish_vip', 'Alts With VIP', 'Alts that own the VIP game pass. VIP+ alone does not count'),
         ]),
-        ('Alt windows', [
-            ('multi_afk_accounts', 'Anti-AFK per alt', 'For each alt id: action, menu, hold_ms, alternate'),
-            ('!', 'Test Anti-AFK on every alt', 'win_afk_test', {}),
-            ('multi_trim_s', 'Trim every', 'Seconds between trims while Trim RAM is on'),
-            ('multi_trim_mb', 'Trim above', 'MB an alt uses before it is trimmed, 0 for every alt'),
-            ('multi_ram_cap', 'RAM cap', 'Holds each alt under this; past it Windows moves memory to disk', WIN),
-            ('multi_ram_cap_mb', 'RAM cap MB', None, WIN),
-            ('multi_win_place', 'Place new windows', None),
+        ('Alt Windows', [
+            ('multi_afk_accounts', 'Anti-AFK for Each Alt', 'For experts. For each alt ID: action (jump, ws = '
+                                                            'walk, zoom or off), menu (the same, on the title '
+                                                            'screen), hold_ms (key press length), alternate (true '
+                                                            '= mix the actions)'),
+            ('!', 'Test Anti-AFK on Every Alt', 'win_afk_test', {}),
+            ('multi_trim_s', 'Free Up Every', 'Seconds, while Free Up Memory is on'),
+            ('multi_trim_mb', 'Only Alts Using More Than', 'Memory in MB. 0 = every alt'),
+            ('multi_ram_cap', 'Memory Limit', 'Most memory per alt. A low limit can slow alts', WIN),
+            ('multi_ram_cap_mb', 'Memory Limit (MB)', None, WIN),
+            ('multi_win_place', 'Move New Windows', None),
             ('multi_win_x', 'Left', None), ('multi_win_y', 'Top', None),
             ('multi_win_w', 'Width', None), ('multi_win_h', 'Height', None),
-            ('!', 'Save where the windows are now', 'win_save_spot', {}),
-            ('multi_win_bare', 'No title bar', 'Only the game picture, for the smallest windows', WIN),
-            ('multi_one_window', 'One window per alt', 'An alt with a second game window is closed and starts again'),
-            ('multi_strap_one', 'One launcher helper', 'Closes extra Bloxstrap or Fishstrap helpers, keeps the oldest', WIN),
-            ('multi_popups', 'Close launcher errors', 'Closes Bloxstrap or Fishstrap "Connectivity error" popups', WIN),
-            ('multi_logs_clean', 'Delete old logs', 'Every hour while alts run. Never a newest one or one in use'),
-            ('multi_logs_h', 'Older than', 'Hours'),
-            ('!', 'Delete old logs now', 'win_clean_logs', {}),
-            ('multi_clock_start', 'Sync clock at start', 'Windows may ask for admin each time', WIN),
-            ('!', 'Sync the clock now', 'win_clock_sync', {}, WIN),
-            ('multi_fps_cap', 'FPS limit', '0 = no limit'),
-            ('!', 'Check several Roblox windows can open', 'win_multi_check', {}, WIN),
-            ('!', 'Fix it', 'win_multi_fix', {}, WIN),
+            ('!', 'Save Window Positions', 'win_save_spot', {}),
+            ('multi_win_bare', 'Hide the Title Bar', 'Shows only the game. Windows can be smaller', WIN),
+            ('multi_one_window', 'One Window per Alt', 'Restarts an alt that opened two game windows'),
+            ('multi_strap_one', 'Close Extra Launchers', 'Closes extra Bloxstrap or Fishstrap processes and keeps one', WIN),
+            ('multi_popups', 'Close Launcher Errors', 'Closes Bloxstrap or Fishstrap "Connectivity error" messages', WIN),
+            ('multi_logs_clean', 'Delete Old Log Files', 'Every hour while alts are open. Logs in use are kept'),
+            ('multi_logs_h', 'Delete Logs Older Than', 'Hours'),
+            ('!', 'Delete Old Log Files Now', 'win_clean_logs', {}),
+            ('multi_clock_start', 'Fix the Clock at Start', 'Windows may ask for permission each time', WIN),
+            ('!', 'Fix the Clock Now', 'win_clock_sync', {}, WIN),
+            ('multi_fps_cap', 'FPS Limit', '0 = no limit'),
+            ('!', 'Check If Several Roblox Can Open', 'win_multi_check', {}, WIN),
+            ('!', 'Fix', 'win_multi_fix', {}, WIN),
         ]),
-        ('Limit alt CPU', [
-            ('multi_cpu_on', 'Limit alt CPU', 'Pauses alt windows for part of every tenth of a second. Your main '
-             'account is never paused'),
-            ('multi_cpu_game_pct', 'Percent paused in a server', None),
-            ('multi_cpu_menu_pct', 'Percent paused on the menu', None),
+        ('Limit Alt CPU', [
+            ('multi_cpu_on', 'Limit Alt CPU', 'Slows alt windows to ease the PC. Main account is never slowed'),
+            ('multi_cpu_game_pct', 'Slow Down in Game (%)', None),
+            ('multi_cpu_menu_pct', 'Slow Down on the Title Screen (%)', None),
             ('multi_cpu_min_fps', 'Lowest FPS', None),
-            ('multi_cpu_exempt', 'Never limit', 'These alts always run at full speed'),
-            ('multi_cpu_wait_name', 'Wait for sign-in', 'An alt runs free until its name shows in its Roblox log'),
-            ('multi_cpu_hold_biome', 'Full speed in biomes', 'An alt runs free while its server has any biome but Normal'),
-            ('multi_cpu_hold_merchant', 'Full speed for merchants', 'An alt runs free for 3 minutes after a merchant '
-             'shows up in its server'),
-            ('multi_cpu_edge', 'Close web helpers', 'Closes the Edge WebView2 helpers an alt window starts', WIN),
+            ('multi_cpu_exempt', 'Always Full Speed', 'These alts are never slowed'),
+            ('multi_cpu_wait_name', 'Full Speed While Signing In', 'Slowed only after signing in'),
+            ('multi_cpu_hold_biome', 'Full Speed in Biomes', 'Full speed in any biome except Normal'),
+            ('multi_cpu_hold_merchant', 'Full Speed for Merchants', 'Full speed for 3 minutes after a merchant arrives'),
+            ('multi_cpu_edge', 'Close Extra Browser Processes', 'Closes browser windows Roblox leaves open. Saves '
+                                                                'memory', WIN),
         ]),
-        ('Alt webhooks', [
-            ('multi_hooks', 'Webhooks', 'A list of webhooks, each with its link and what it gets'),
-            ('multi_hook_merchant', 'Merchant webhook', 'Jester, Mari and Rin seen by any account'),
-            ('!', 'Test the merchant webhook', 'hooks_test', {'key': 'multi_hook_merchant'}),
-            ('multi_hook_players', 'Player tracker webhook', 'Who joins each server, one post a minute per server'),
-            ('!', 'Test the player webhook', 'hooks_test', {'key': 'multi_hook_players'}),
-            ('multi_hook_skip_unknown', 'Skip alerts with unknown context', 'Posts nothing when the account has no '
-             'name or there is no private server link'),
-            ('multi_hook_hourly', 'Hourly accounts report', 'Empty link = your Discord webhook'),
-            ('multi_hook_report', 'Report webhook', None),
-            ('!', 'Send the report now', 'hooks_report', {}),
-            ('multi_found_window', 'Found list shows', None),
-            ('multi_biomes', 'Your own biomes', 'For each biome name: its picture link and minutes'),
+        ('Discord Webhooks for Alts', [
+            ('multi_hooks', 'Webhooks', 'A list of webhooks, each with its link and what it sends'),
+            ('multi_hook_merchant', 'Merchant Webhook', 'Message when any account finds Jester, Mari or Rin'),
+            ('!', 'Test the Merchant Webhook', 'hooks_test', {'key': 'multi_hook_merchant'}),
+            ('multi_hook_players', 'Player Webhook', 'Who joins your servers, one message a minute at most'),
+            ('!', 'Test the Player Webhook', 'hooks_test', {'key': 'multi_hook_players'}),
+            ('multi_hook_skip_unknown', 'Skip Incomplete Messages', 'Sends nothing if account name or server link is '
+                                                                    'missing'),
+            ('multi_hook_hourly', 'Hourly Report', 'Uses the Discord webhook if Report Webhook is empty'),
+            ('multi_hook_report', 'Report Webhook', None),
+            ('!', 'Send the Report Now', 'hooks_report', {}),
+            ('multi_found_window', 'Found List Shows', None),
+            ('multi_biomes', 'Custom Biomes', 'For each biome name (in capitals): colour, thumb (picture link) and '
+                                              'timer (seconds it lasts)'),
         ]),
-        ('Alt actions', [
-            ('multi_actions_on', 'Actions', 'Clicks, keys and text on alt windows on a timer, only while your main '
-             'account rests'),
-            ('multi_actions', 'Action rows', 'The list of actions'),
-            ('multi_actions_key', 'Pause key', 'Pauses every row, press it again to go on'),
-            ('!', 'Pause or go on', 'act_pause', {}),
+        ('Custom Actions', [
+            ('multi_actions_on', 'Custom Actions', 'Clicks, keys and typing on alts while the main account is not busy'),
+            ('multi_actions', 'Action List', None),
+            ('multi_actions_key', 'Pause Key', 'Pauses all actions. Press again to continue'),
+            ('!', 'Pause or Resume', 'act_pause', {}),
         ]),
     ],
 }
@@ -220,8 +244,10 @@ class More:
     def put(self, key, v):
         if self.loading:
             return
+        new = set(v) - set(self.ws.get(self.app, key)) if key == 'bless_biomes' else ()
         try:
-            self.ws.put(self.app, key, v)
+            if all(self.app.bless_ok(b) for b in new):
+                self.ws.put(self.app, key, v)
         except (ValueError, TypeError) as e:
             messagebox.showwarning(self.m.TITLE, str(e), parent=self.app.root)
         self.loading = True
@@ -234,7 +260,7 @@ class More:
         """A button: ask what it needs, run the web page's action, say how it went."""
         args, root = dict(args), self.app.root
         ask, sure = args.pop('ask', None), args.pop('sure', None)
-        if sure and not messagebox.askyesno(self.m.TITLE, sure, parent=root):
+        if sure and not warn.sure(self.m.TITLE, sure, root):
             return
         if ask and ask[0] == 'text':
             args['text'] = simpledialog.askstring(self.m.TITLE, ask[1], show=ask[2], parent=root)
@@ -246,7 +272,7 @@ class More:
                 return
         elif ask and ask[0] == 'alts':
             names = {str(a.get('user_id')): a.get('name') or str(a.get('user_id')) for a in self.app.alts}
-            said = simpledialog.askstring(self.m.TITLE, '%s which alt? Type a name, or all.\n%s'
+            said = simpledialog.askstring(self.m.TITLE, '%s: type an alt name, or all.\n%s'
                                           % (label, ', '.join(names.values()) or 'No alts yet'), parent=root)
             if said is None:
                 return
@@ -259,7 +285,7 @@ class More:
             return
         self.refresh()
         if action == 'background.check':
-            lines = [s['text'] for s in got['steps']] or ['Ready: turn Background mode on and press Start.']
+            lines = [s['text'] for s in got['steps']] or ['Ready. Turn Background Mode on and press Start.']
             got = '\n\n'.join(lines)
         elif isinstance(got, dict):
             got = got.get('msg') or 'Done'
@@ -309,11 +335,15 @@ class More:
                     self.put(key, v)
             box.bind('<FocusOut>', save)
             box.bind('<Return>', save)
+            if key in multi_hooks.OTHER:
+                self._hook_state(parent, key)
             return box
         b = tk.Button(parent, padx=10, **m.SMALL_BUTTON)
         if kind == 'json':
             self.fill[key] = lambda v: b.configure(text='Edit (%d)' % len(v or ()))
             b.configure(command=lambda: self._edit(key))
+            if key == 'multi_hooks':
+                self._hook_state(parent, key)
             return b
         picked = []                     # choice: [value]; multi: the names
 
@@ -343,12 +373,28 @@ class More:
         b.configure(command=menu)
         return b
 
+    def _hook_state(self, parent, key):
+        """Whether the saved webhook, or each one in the list, is still there."""
+        m = self.m
+        label = tk.Label(parent, bg=m.PANEL, fg=m.DIM, font=(m.UI, 8), justify='left', wraplength=180)
+        label.pack(side='right', padx=(12, 0))
+
+        def tick():
+            if label.winfo_viewable():
+                v = self.ws.get(self.app, key)
+                got = [(h.get('name') or 'Webhook %d' % (i + 1), multi_hooks.health(h.get('url')))
+                       for i, h in enumerate(v or [])] if key == 'multi_hooks' else [('', multi_hooks.health(v))]
+                label.configure(text='\n'.join((n + ': ' if n else '') + s['text'] for n, s in got),
+                                fg=m.BAD if any(s['state'] == 'bad' for _, s in got) else m.DIM)
+            label.after(1000, tick)
+        tick()
+
     def _edit(self, key):
         """A list setting as text. {name: amount} is one 'name = amount' per line, anything else is JSON."""
         m, now = self.m, self.ws.get(self.app, key)
         lines = key == 'fish_shop'
         win = tk.Toplevel(self.app.root, bg=m.BG)
-        win.title(key.replace('_', ' ').capitalize())
+        win.title(next(r[1] for cards in CARDS.values() for _, rows in cards for r in rows if r[0] == key))
         win.transient(self.app.root)
         if lines:
             tk.Label(win, text='You can buy: ' + ', '.join(self.ws.SETTINGS[key]['items'](self.app)), bg=m.BG, fg=m.DIM,
@@ -405,7 +451,7 @@ class More:
                 tk.Button(f, text=text, padx=10, command=lambda a=action, t=text: run(a, t + ' profile'),
                           **m.SMALL_BUTTON).pack(side='left', padx=(0, 4))
             return f
-        app._row(box, 'Your profiles', 'Named copies of your settings. Stop the macro before loading one', row)
+        app._row(box, 'Saved Profiles', 'Named copies of your settings. Stop the macro before loading one', row)
         m.rule(box)
 
         def presets(p):

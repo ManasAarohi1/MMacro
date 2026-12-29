@@ -44,12 +44,13 @@ def closer(app, halt, say):
         if not warned and warn and 0 < left <= warn:
             warned = True
             say('alts_close_warning in_s=%d' % left)
-            post(app, 'Alts close soon', 'Every alt closes in %d min' % max(1, round(left / 60)), cfg.get('multi_close_ping', ''))
+            post(app, 'Alts close soon', 'Alts close in %d min' % max(1, round(left / 60)), cfg.get('multi_close_ping', ''))
         if left <= 0:
             ma.set_paused(True)
             n = close_alts()
             say('alts_closed n=%d after_h=%g' % (n, float(cfg['multi_close_h'])))
-            post(app, 'Alts closed', '%d alt%s closed after %g h. Press Resume on the Accounts page to start them again'
+            post(app, 'Alts closed', '%d alt%s closed after %g h. Press Resume on the Accounts page to open them '
+                                     'again'
                  % (n, '' if n == 1 else 's', float(cfg['multi_close_h'])), cfg.get('multi_close_ping', ''))
             return
 
@@ -57,6 +58,7 @@ def closer(app, halt, say):
 def close_alts():
     """Close every alt client this macro runs. Returns how many."""
     n = 0
+    ma.CLOSES += 1
     for uid in list(ma.RUN):
         n += 1
         ma.kill(uid)
@@ -66,7 +68,8 @@ def close_alts():
 def _clients():
     for p in psutil.process_iter(['name', 'pid']):
         try:
-            if (p.info['name'] or '').lower() in game.CLIENT_EXES and p.pid != os.getpid() and game.mine(p.pid):
+            if (p.info['name'] or '').lower() in game.CLIENT_EXES and p.pid != os.getpid() and game.mine(p.pid) \
+                    and not game.studio_helper(p):
                 yield p
         except psutil.Error:
             continue
@@ -75,10 +78,9 @@ def _clients():
 def close_all():
     """Every Roblox client in this Windows session, main too (only Roblox exes, never this app). Alts paused."""
     ma.set_paused(True)
-    ma.RUN.clear()
-    ma.save_run()
-    n = 0
-    for p in _clients():
+    clients, n = list(_clients()), 0
+    close_alts()
+    for p in clients:
         try:
             p.kill()
             n += 1

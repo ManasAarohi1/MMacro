@@ -141,15 +141,14 @@ def problems(cfg, f=None):
     f = f or facts()
     name, out = bgmode.rdp_user(cfg), []
     if not name or name == getpass.getuser():
-        out.append('Background mode on a Mac plays in a second account of this Mac. Make one in System Settings > '
-                   'Users & Groups, then pick it in Background mode\'s account list.')
+        out.append('Background Mode on a Mac runs in a second account of this Mac. Make one in System Settings > '
+                   'Users & Groups, then pick it in Background Mode\'s account list.')
     if not f.get('sharing'):
         out.append('Turn on Screen Sharing: System Settings > General > Sharing > Screen Sharing, then press Start again.')
     if name and name != getpass.getuser() and f.get('worker') != name:
         out.append('One step is still missing in the account %s: sign in to it, open the MMacro folder there and '
                    'double-click "Set up Background (second account).command" (port/setup_mac_background.command). '
-                   'Having MMacro and Roblox in that account is not enough without it. Then come back here and '
-                   'press Start again. More in %s.' % (name, README))
+                   'MMacro and Roblox in that account are not enough without it. Then press Start again. More in %s.' % (name, README))
     return out
 
 
@@ -244,7 +243,7 @@ def install_worker():
     main = main_account()
     if main == os.getuid():
         raise OSError('The MMacro folder belongs to this account. Put it where both accounts can open it, made by '
-                      'your main account (see %s), and run this again.' % README)
+                      'the main account (see %s), and run this again.' % README)
     share(bgmode.folder(), pwd.getpwuid(main).pw_name)
     path = agent_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -253,7 +252,7 @@ def install_worker():
     _launchctl('bootout', 'gui/%d/%s' % (os.getuid(), LABEL))
     _launchctl('bootstrap', 'gui/%d' % os.getuid(), path)
     bgmode.write(marker(), {'user': getpass.getuser(), 'at': time.time()})
-    print('MMacro Background mode is set up for the account %s.' % getpass.getuser())
+    print('MMacro Background Mode is set up for the account %s.' % getpass.getuser())
     return path
 
 
@@ -273,7 +272,7 @@ def hosts():
         return {}
     ok = r.socks and bgmode.statuses().get(TARGET)
     return {TARGET: {'target': TARGET, 'pid': os.getpid(), 'connected_at': r.first,
-                     'state': 'connected' if ok else 'waiting for you to sign in in the Screen Sharing window'}}
+                     'state': 'connected' if ok else 'waiting for sign-in in the Screen Sharing window'}}
 
 
 def open_windows(cfg, where):

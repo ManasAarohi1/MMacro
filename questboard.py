@@ -211,18 +211,18 @@ def is_open():
     return has(text(panel(0.05, 0.2, 0.95, 0.33)), 'bject')
 
 
-def quests_box():
-    """The side Quests button: one step below Inventory."""
+def quests_box(steps=1):
+    """A side button `steps` below Inventory: 1 = Quests, 2 = Daily Quests."""
     c, i = points.box('mainInterfaceCollection'), points.box('mainInterfaceInventory')
     if c is None or i is None:
         return None
-    d = i[1] - c[1]
+    d = (i[1] - c[1]) * steps
     return i[0], i[1] + d, i[2], i[3] + d
 
 
-def badge():
-    """Is the red count dot on the Quests button? (a quest finished, or one was just accepted)"""
-    b = quests_box()
+def badge(steps=1):
+    """Is the red count dot on that side button? (on Quests: a quest finished, or one was just accepted)"""
+    b = quests_box(steps)
     if b is None:
         return False
     s = b[2] - b[0]
@@ -249,16 +249,29 @@ def menu_rows(halt):
     look = lambda: sorted((r for r in crafter._read(game.client_box((0.25, 0.25, 0.75, 0.75)))
                            if r[1] > x0 + 0.42 * (x1 - x0)), key=lambda r: r[2])
     up = lambda rows: any(has(r[0], 'quest') for r in rows)
-    rows = []
+    rows, seen = [], set()
     for _ in range(2):                                  # a click lost to lag: the menu isn't up, click once more
         game.click(*mid(b), park=False)
         game.paced(1.5)
         rows = look()
         if up(rows) or halt():
             break
-    ticks = {r[2]: ticked(r[2]) for r in rows} if up(rows) else {}
     shown = up(rows)
-    seen = {r[0] for r in rows}
+    if shown:                                           # board quests sit under the story ones: read the list from the top down
+        wheel(-12)
+        view = look()
+        rows = [r + (ticked(r[2]),) for r in view]
+        down = 0                                        # how far the list has moved up so far
+        for _ in range(8):
+            if halt():
+                break
+            wheel(2)
+            view = look()
+            was = down
+            rows, down = joined(rows, [r + (ticked(r[2]),) for r in view if not header(r[0])], was)
+            if down - was < 5:                          # the end of the list
+                break
+        seen = {r[0] for r in view}
     # still open = its own rows still read (the board shows 'quest' too); else a second click reopens it
     still = lambda now: sum(r[0] in seen for r in now) >= max(1, len(seen) // 2)
     for _ in range(2):                                  # shut it, and make sure it is (a late open shows here too)
@@ -269,7 +282,43 @@ def menu_rows(halt):
         shown = still(look())
     if not up(rows):
         return None
-    return [(t, x, y, ticks[y]) for t, x, y in rows]
+    return rows
+
+
+LIST_AT = (0.58, 0.55)      # middle of the Quests menu's list
+
+
+def wheel(notches):
+    """Scroll the Quests menu's list; down for a positive count."""
+    x0, y0, x1, y1 = game.client_box((0, 0, 1, 1))
+    x, y = int(x0 + LIST_AT[0] * (x1 - x0)), int(y0 + LIST_AT[1] * (y1 - y0))
+    game.glide(x, y)                                    # Roblox scrolls only what it has seen the mouse over
+    game.move_to(x + 3, y + 3)
+    for _ in range(abs(notches)):
+        game._mouse(0x0800, data=-120 if notches > 0 else 120)
+        game.paced(0.05)
+    game.paced(0.6)
+
+
+def header(t):
+    return game.fuzzy_same(t, 'Quests')
+
+
+def joined(rows, more, was):
+    """`rows` with a read taken after scrolling down joined on, y kept as if the list were one long page. `was`: how
+    far it had moved before. Each read's half-cut line at the edge is garbage, so they join in the middle of what
+    both show. Returns (rows, how far it has moved now)."""
+    old = [r for r in rows if not header(r[0])]
+    if not old or not more:
+        return rows, was
+    gaps = [a[2] - b[2] for a in old for b in more if game.fuzzy_same(a[0], b[0], 0.9) and not fraction(a[0])]
+    gaps = [g for g in gaps if g > was - 5]
+    if not gaps:                                        # nothing in common: all of it is new
+        down = old[-1][2] - more[0][2] + 10
+        return rows + [(t, x, y + down, k) for t, x, y, k in more], down
+    down = max(gaps, key=lambda g: sum(abs(g - h) < 5 for h in gaps))
+    cut = (more[0][2] + down + old[-1][2]) / 2
+    return ([r for r in rows if r[2] < cut] + [(t, x, y + down, k) for t, x, y, k in more if y + down >= cut]), down
 
 
 def menu(halt):
@@ -281,6 +330,8 @@ def menu(halt):
         return None
     last_rows = [r[0] for r in rows]
     titles = [t for t, _ in quests(rows) if kind(t[0]) is not None]     # names MMacro can't read are left out
+    names = [game.fold(clean(t[0])) for t in titles]
+    titles = [t for i, t in enumerate(titles) if names[i] not in names[:i]]     # read twice while scrolling (I and II are two quests)
     done = [r[0] for r in titles if r[3] or full(rows, r)]
     task = lambda r: next((s[0] for s in under(rows, r) if task_line(s[0])), '')
     open_ = [(r[0], task(r)) for r in titles if r[0] not in done]
@@ -450,8 +501,15 @@ def board(halt, picked, say, taken, finished, drop=(), look=False, dismiss=False
         elif has(buttons, 'accept') and active < MAX_ACTIVE and title not in missed:
             if k in picked and (k != 'biome' or breaks_in(title, biomes)) and (k != 'resonance' or res_wanted(title, objects)):
                 # only if the read paper is still on show: a late slide-in would take the Accept meant for the last
-                if not same(title_text(panel(*TITLE)), title):
+                now = paper()
+                if not same(now[0], title):
                     pass
+                elif skip and listed(now[0], now[1], skip):     # its task line read in full this time
+                    if press(DISMISS, title, say, 'dismiss_listed'):
+                        dismissed += 1
+                        last_done['dismiss'].append(clean(title))
+                        first = None
+                        continue
                 elif press(ACCEPT, title, say, 'accept'):
                     accepted += 1
                     last_done['accept'].append(clean(title))
@@ -533,7 +591,8 @@ def dialogue():
         return '', []
     h = (cb[2] - cb[0]) / 3.031                         # the box keeps this shape; choices are its bottom strip
     said = text((cb[0], int(cb[1] - 0.83 * h), cb[2], int(cb[1] - 0.08 * h)))
-    return said, (crafter._read(cb) if said else [])
+    # a "Player will automatically rejoin." line can lie over the choices
+    return said, [r for r in (crafter._read(cb) if said else []) if not game.fuzzy_has(r[0], 'automatically rejoin')]
 
 
 def pick(rows):
@@ -556,7 +615,8 @@ def talk(who, halt, say):
     talk has ended, so it never resets mid-line. Returns 'done' (ticked in the Quests menu), 'given' (may have
     gone through: the NPC talked on past the hand-over), 'failed' (clearly not: no talk, or the hand-over choice
     kept coming back), None on halt."""
-    up = lambda s: has(s, 'skip')                       # "Click to skip." shows the whole time the box is up
+    # "Click to skip." shows the whole time the box is up; too small to read here on small windows
+    up = lambda s: has(s, 'skip') or bool(points.talk_up())
     talking = lambda: (lambda s: s if up(s) else '')(dialogue()[0])
     said = ''
     for _ in range(2):                                  # E once more if no talk opened
@@ -580,12 +640,15 @@ def talk(who, halt, say):
             game.paced(0.3)
             continue
         seen = said
+        bye = next((r for r in rows if has(r[0], *BYE_WORDS)), None)
         if time.monotonic() > end:
-            return _failed(who, 'dialogue', 'never ended: ' + seen, say, 'given')
-        steady, last = said == last, said
+            _failed(who, 'dialogue', 'never ended: ' + seen, say, 'given')
+            if bye:
+                game.click(int(bye[1]), int(bye[2]), park=False)
+            return 'given'
+        steady, last = game.fuzzy_same(said, last, 0.9), said      # the small print reads a little differently each time
         at = pick(rows) if rows and steady else None    # choices show once the last line stops typing
         if rows and steady and ((at is None and len(rows) > 1) or (at and tried.get(at[0], 0) >= 2)):
-            bye = next((r for r in rows if has(r[0], *BYE_WORDS)), None)
             # the hand-over picked twice and back again = item missing; anything else (a thank-you) may be done
             how = 'failed' if at is not None else 'given'
             _failed(who, 'dialogue', '%s | choices: %s' % (seen, ' / '.join(r[0] for r in rows)), say, how)
@@ -794,6 +857,7 @@ def hunt_players(halt, aura, private, say, minutes=HUNT_MIN, news=lambda title, 
 last_rows = []      # the Quests menu's last read lines
 owed = False        # a board look still owed: the board didn't open, or waited for a Grail offer
 WAITING = set()     # biomes the open Resonance quests can be offered in
+last_open = []      # open quests from the last menu that read
 OFFERED = set()     # biomes offered in since the board last opened: their quest waits there to be claimed
 
 
@@ -803,7 +867,8 @@ def waits_for(now):
 
 
 def _waiting(open_, picked):
-    global WAITING
+    global WAITING, last_open
+    last_open = list(open_)
     WAITING = {b for b in (grail.biome_for(t, task) for t, task in open_
                            if kind(t, task) == 'resonance' and res_wanted(t, task)) if b and not was_offered(b)} \
         if 'resonance' in picked else set()
@@ -824,13 +889,15 @@ def visit(halt, picked, vip, say, drop=(), look=False, dismiss=False, skip=(), b
     """Walk to the board and work it. Returns (board()'s counts or None if it never opened, open quests
     [(title, task line)] read after). Stays put when nothing is finished or to drop and every slot is taken,
     unless `look` (a quest dot, or a hunt or delivery just ended: the menu can miss a finished quest).
-    `biomes`: the Breakthrough papers taken (none = any). `fresh`: on the spawn pad, so the first walk skips its reset."""
+    `biomes`: the Breakthrough papers taken (none = any). `fresh`: on the spawn pad already, so no reset first."""
     global last_shot, owed
     route = TO_BOARD if vip else TO_BOARD_FREE
     last_shot = None
     for v in last_done.values():
         del v[:]
     look = look or owed or bool(OFFERED) or badge()     # the menu read below clears the dot
+    if not fresh and not fishing.respawn(halt):         # reset before the read: at the spot the Fishing window covers the menu
+        return None, []
     read = menu(halt)
     taken, finished, open_ = read or (0, [], [])
     if read is not None:
@@ -843,12 +910,10 @@ def visit(halt, picked, vip, say, drop=(), look=False, dismiss=False, skip=(), b
     owed = True
     if WAITING and waits_for(grail.current_biome()):    # the Grail first: a short biome ends during a board visit
         say('quest_board_later reason=resonance_biome')
-        return None, open_
+        return None, last_open                          # a menu that didn't read this time still names the quest
     got = None
     for go in (1, 2):                                   # a walk that went off course is walked once more
-        if go == 1 and fresh:
-            say('quest_walk reset=skipped why=just_joined')
-        if halt() or not squared(halt, fresh and go == 1):
+        if halt() or not squared(halt, go == 1):        # the first walk starts on the spawn pad already
             return None, open_
         game.paced(0.5)                                 # straight after Collection shuts the first key is lost
         if not fishing.walk(route, halt):

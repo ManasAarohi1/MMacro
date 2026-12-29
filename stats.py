@@ -15,7 +15,6 @@ NUMBER = re.compile(r'\d{1,3}(?:[,.]\d{3})+|\d+')
 FIELD = re.compile(r'(\w+)=(?:"([^"]*)"|(\S+))')
 HISTORY = os.path.join(game.APP_DIR, 'stats.jsonl')
 VIEWS = ('Last run', 'Last hour', 'Today', 'Last 7 days', 'Last 30 days', 'All time', 'Custom')
-BOSS_NAMES = {'Boss': 'Sinister S.'}
 BIOMES = ()                     # shown biome names, set by the app
 KNOWN = set()                   # real biome names, set by the app (others are bad log reads)
 MERCHANTS = ('Mari', 'Jester', 'Rin')
@@ -86,7 +85,7 @@ def counts_for(tag, msg):
     if event == 'biome_start' and f.get('biome'):
         return {'Biome: ' + f['biome']: 1}
     if event == 'merchant_arrived' and tag == 'merchant' and f.get('name'):
-        return {'Seen: ' + BOSS_NAMES.get(f['name'], f['name']): 1}
+        return {'Seen: ' + f['name']: 1}
     if event == 'purchase_result' and f.get('result') == 'good':
         return {'Bought: ' + f.get('item', '?'): _int(f.get('amount'))}
     if event == 'bought':
@@ -116,6 +115,9 @@ def counts_for(tag, msg):
     return {}
 
 
+FIXED_MAX = 12      # a misread comma never lasted this many reads
+
+
 class Stats:
     """One run. Points spent between two reads (Lucky Potions) don't lower the rate."""
     # ponytail: a sell and buy in one read gap cancel out; read more often if needed
@@ -127,6 +129,7 @@ class Stats:
         self.last = None
         self.held = None
         self.odd = 0                                    # readings about ten times off, in a row
+        self.fixed = 0                                  # readings corrected in a row
         self.reads = 0
         self.saved = (now, collections.Counter())       # time and counts already in the history
 
@@ -139,6 +142,17 @@ class Stats:
         if value > MAX_POINTS:                          # another number read off a changed screen, even twice
             return 0
         far = lambda old: old and not old / 3 <= value <= old * 3
+        raw = str(value)
+        if far(self.last) and len(raw) > 4 and self.last * 0.8 <= int(raw[:-4] + raw[-3:]) <= self.last * 2:
+            self.fixed += 1
+            if self.fixed >= FIXED_MAX:                 # it stays this high: real, but not counted
+                self.last, self.held, self.odd, self.fixed = value, None, 0, 0
+                return 0
+            value = int(raw[:-4] + raw[-3:])            # its comma read as a digit: "43,528" as 438528
+        else:
+            self.fixed = 0
+        if value == self.held:
+            return 0                                    # the same misread twice is no second opinion
         if self.last and (8 <= value / self.last <= 12 or 8 <= self.last / max(value, 1) <= 12):
             self.odd += 1                               # a digit read twice or missed ("63,029" as "633,029")
             if self.odd >= 3:                           # it keeps showing: real, but not counted
@@ -286,7 +300,7 @@ def demo():
     s = Stats(0.0)
     for tag, msg in [('fishing', 'catch n=1 reel_clicks=20 bag=1/10'), ('fishing', 'catch n=2 late=true'),
                      ('fishing', 'WARN catch_lost reel_clicks=53'), ('biome', 'biome_start biome="Glitched"'),
-                     ('merchant', 'merchant_arrived name="Boss" via="cache"'), ('merchant', 'merchant_arrived merchant="Mari" action=teleport'),
+                     ('merchant', 'merchant_arrived name="Rin" via="cache"'), ('merchant', 'merchant_arrived merchant="Mari" action=teleport'),
                      ('merchant', 'purchase_result item="Void Coin" amount=2 result=good'),
                      ('merchant', 'purchase_result item="Void Coin" amount=2 result=none'),
                      ('memory', 'memory_done pairs=6/10'), ('craft', 'craft_result item="Warp Potion" result=crafted next_min=5'),
@@ -295,7 +309,7 @@ def demo():
         s.event(tag, msg)
     c = s.counts
     assert c['Fish caught'] == 2 and c['Fish lost'] == 1 and c['Biome: Glitched'] == 1, c
-    assert c['Seen: Sinister S.'] == 1 and 'Seen: Mari' not in c and c['Bought: Void Coin'] == 2, c
+    assert c['Seen: Rin'] == 1 and 'Seen: Mari' not in c and c['Bought: Void Coin'] == 2, c
     assert c['Memory Match pairs'] == 6 and c['Crafted: Warp Potion'] == 1 and c['Potion: Haste Potion II'] == 9, c
     s.event('items', 'item_used term="biome randomizer" slot=1')
     assert c['Used: Biome Randomizer'] == 1, c

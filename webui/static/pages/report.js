@@ -5,10 +5,10 @@ let said;
 
 export default {
   render(root) {
-    const wrong = h('textarea', { class: 'in rp-box', rows: 5, maxlength: 4000, 'aria-label': 'What went wrong',
-      placeholder: 'It kept clicking the shop and never sold. It started after about an hour.' });
+    const wrong = h('textarea', { class: 'in rp-box', rows: 5, maxlength: 4000, 'aria-label': 'Problem',
+      placeholder: 'Kept clicking the shop and never sold. Started after about an hour' });
     said = h('p', { class: 'hp rp-said', 'aria-live': 'polite' });
-    const send = h('button', { class: 'b1', type: 'button', text: 'Send report', disabled: true, title: 'Write at least 20 characters first' });
+    const send = h('button', { class: 'b1', type: 'button', text: 'Send report', disabled: true, title: 'Needs at least 20 characters' });
     const ready = () => { send.disabled = wrong.value.trim().length < 20; };
     wrong.addEventListener('input', ready);
     send.addEventListener('click', async () => {
@@ -20,10 +20,10 @@ export default {
       } catch (e) { toast(e.message, 'bad', 5000); }
       finally { ready(); }
     });
-    root.append(card({ title: 'Report a bug', cls: 'pad' },
-      row('What went wrong?', 'What you saw, what you expected instead, and when it started', sub(wrong)),
-      h('p', { class: 'hp rp-what', text: 'This will send your MMacro version, resolution and scale, logs and your settings. ' +
-        'Sensitive information like passwords/webhooks are not sent. Only Manas can read it.' }),
+    root.append(card({ cls: 'pad' },
+      row('Problem', 'What happened, what should have happened, and when it started', sub(wrong)),
+      h('p', { class: 'hp rp-what', text: 'Also sends your MMacro version, screen size, logs and settings. ' +
+        'Passwords, webhooks and sign-ins are not sent. Only Manas can read it.' }),
       h('div', { class: 'btns' }, send), said));
   },
   tick(S) {

@@ -4,8 +4,11 @@ import { oneOf } from './fishing.js';
 
 const el = {};
 const open = new Set();            // pop biomes being edited
+const BLESSING = 'Obby blessing';  // in a pop list: on or off, no amount
 let info = { colours: {}, drives: {}, quest_hints: {}, luckies: 250 };
 const pretty = (key, v) => (META.settings[key]?.choices || []).find(c => c[0] === v)?.[1] ?? v;
+const blessOk = (biome, name) => ['GLITCHED', 'DREAMSPACE', 'CYBERSPACE'].includes(biome) || modal({ title: `Obby blessing in ${name}?`,
+  text: 'Not recommended. The obby takes 1 to 3 minutes each time, and fishing and other features wait while it runs.', safe: false, buttons: [['Cancel', false], ['Use it anyway', true]], wait: 3 });
 const colour = b => info.colours[b] || 'var(--muted)';
 
 async function put(key, value) {
@@ -18,9 +21,9 @@ async function put(key, value) {
 
 // ------------------------------------------------------------------ on a timer
 function timerCard() {
-  el.hold = chips('hold_biomes', { label: "Doesn't use in" });
+  el.hold = chips('hold_biomes', { label: 'Biomes to skip' });
   el.holdHint = h('span', { class: 'hp' });
-  const holdRow = row("Doesn't use in", null, sub(el.hold));
+  const holdRow = row('Biomes to Skip', null, sub(el.hold));
   holdRow.querySelector('.t > span').after(el.holdHint);
 
   el.pick = select('selector_biome', { label: 'Biome' });
@@ -29,40 +32,66 @@ function timerCard() {
   const pickRow = row('Biome', null, h('span', { class: 'pick' }, el.pickDot, el.pick));
   pickRow.querySelector('.t > span').after(el.pickHint);
 
-  return card({ title: 'On a timer' },
-    toggle('auto_items', 'Auto SC + BR', 'Uses one of each as it runs out'),
+  return card({ title: 'Biome Items' },
+    toggle('auto_items', 'Auto SC + BR', 'Uses a Strange Controller and Biome Randomizer when ready. Skips biomes Auto Potions uses'),
     when('auto_items', holdRow),
-    toggle('selector_on', 'Auto Biome Selector', 'Every hour'),
-    when('selector_on', pickRow));
+    toggle('selector_on', 'Auto Biome Selector', 'Uses the Biome Selector every hour for the picked biome'),
+    when('selector_on', pickRow),
+    toggle('bless_on', 'Auto Obby Blessing', 'Runs the obby for the Basic Blessing on a timer'),
+    when('bless_on',
+      row('Run Every', 'Minutes. The blessing takes about 2 minutes to come back', number('bless_every', { width: 72, label: 'Minutes between runs' })),
+      row('Only in These Biomes', '', sub(el.bless = chips('bless_biomes', { label: 'Blessing biomes', sure: blessOk })))));
 }
 
 // ------------------------------------------------------------------ auto pop
 function popBlock(biome, items) {
   const names = Object.keys(items);
   const edit = open.has(biome);
-  const setItems = next => put('pop_items', { ...S.settings.pop_items, [biome]: next });
+  const setItems = next => put('pop_items', { ...S.settings.pop_items, [biome]: items = next });   // the next click builds on this one
   const head = h('div', { class: 'pr' },
     h('span', { class: 'pb-name' }, dot(colour(biome)), pretty('pop_items', biome)),
     h('span', { class: 'pt' }, names.length ? names.map((n, i) => [i ? ', ' : '', h('b', { text: n }), ' ',
-      h('span', { class: 'n', text: '×' + items[n] })]) : 'No potions yet'),
+      h('span', { class: 'n', text: n !== BLESSING ? '×' + items[n] : items[n] ? '' : 'off' })]) : 'No potions picked yet'),
     h('button', { class: 'b2 sm', type: 'button', 'aria-expanded': String(edit), text: edit ? 'Done' : 'Edit',
       onclick: () => { edit ? open.delete(biome) : open.add(biome); drawPop(true); } }));
   if (!edit) return h('div', { class: 'pb' }, head);
 
   const add = h('select', { class: 'in', 'aria-label': 'Add potion' }, h('option', { value: '', text: 'Add potion' }),
     (META.settings.pop_items?.items || []).filter(n => !(n in items)).map(n => h('option', { value: n, text: n })));
-  add.addEventListener('change', () => add.value && setItems({ ...items, [add.value]: 1 }));
-  const rows = names.map(n => {
-    const amount = h('input', { class: 'in n', inputmode: 'numeric', value: items[n], 'aria-label': n + ' amount', style: 'width:64px' });
+  const sure = () => blessOk(biome, pretty('pop_items', biome));
+  add.addEventListener('change', async () => {
+    if (add.value === BLESSING && !await sure()) { add.value = ''; return; }
+    if (add.value) setItems({ ...items, [add.value]: 1 });
+  });
+  const move = (n, by) => {          // popped from the top down
+    const to = Object.keys(items), i = to.indexOf(n);
+    to.splice(i, 1);
+    to.splice(i + by, 0, n);
+    setItems(Object.fromEntries(to.map(k => [k, items[k]]))).then(() => {     // the list was drawn again: keep the focus
+      const row = [...el.pop.querySelectorAll('.pp')].find(r => r._n === n && r._b === biome);
+      const [up, down] = row ? row.querySelectorAll('.mv button') : [];
+      (by < 0 && !up?.disabled || down?.disabled ? up : down)?.focus();
+    });
+  };
+  const arrow = (n, by, off) => h('button', { class: 'b2 sm x', type: 'button', disabled: off, text: by < 0 ? '↑' : '↓',
+    'aria-label': `Move ${n} ${by < 0 ? 'up' : 'down'}`, onclick: () => move(n, by) });
+  const rows = names.map((n, i) => {
+    const bless = n === BLESSING;
+    const amount = bless ? h('input', { class: 'sw', type: 'checkbox', 'aria-label': n }) :
+      h('input', { class: 'in n', inputmode: 'numeric', value: items[n], 'aria-label': n + ' amount', style: 'width:64px' });
+    amount.checked = !!items[n];
     amount.addEventListener('keydown', e => e.key === 'Enter' && amount.blur());
-    amount.addEventListener('change', () => {
+    amount.addEventListener('change', async () => {
+      if (bless && amount.checked && !await sure()) { amount.checked = false; return; }
+      if (bless) { setItems({ ...items, [n]: amount.checked ? 1 : 0 }); return; }
       const v = parseInt(amount.value, 10);
-      if (!(v >= 1 && v <= 9999)) { amount.value = items[n]; toast('Amounts go from 1 to 9999', 'bad'); return; }
+      if (!(v >= 1 && v <= 9999)) { amount.value = items[n]; toast('Amount must be 1 to 9999', 'bad'); return; }
       setItems({ ...items, [n]: v });
     });
-    return h('div', { class: 'pp' }, h('span', { text: n }), h('span', { class: 'mu', text: 'Amount' }), amount,
+    return Object.assign(h('div', { class: 'pp' }, h('span', { text: n }), h('span', { class: 'mu', text: bless ? '' : 'Amount' }), amount,
+      h('span', { class: 'mv' }, arrow(n, -1, i === 0), arrow(n, 1, i === names.length - 1)),
       h('button', { class: 'b2 sm x', type: 'button', 'aria-label': 'Remove ' + n, text: '✕',
-        onclick: () => { const { [n]: _, ...rest } = items; setItems(rest); } }));
+        onclick: () => { const { [n]: _, ...rest } = items; setItems(rest); } })), { _n: n, _b: biome });
   });
   const body = h('div', { class: 'pe' }, rows, h('div', { class: 'pe-foot' }, add,
     h('button', { class: 'b2 sm', type: 'button', text: 'Remove biome', onclick: () => {
@@ -99,7 +128,7 @@ function drawPop(force) {
 
 function popCard() {
   el.pop = h('div', { class: 'pl' });
-  el.popEmpty = h('p', { class: 'empty', text: 'No biomes yet. Add one and pick its potions' });
+  el.popEmpty = h('p', { class: 'empty', text: 'No biomes yet. Add one, then choose its potions' });
   el.addBiome = h('select', { class: 'in', 'aria-label': 'Add a biome' });
   el.addBiome.addEventListener('change', () => {
     const b = el.addBiome.value;
@@ -107,30 +136,28 @@ function popCard() {
     open.add(b);
     put('pop_items', { ...S.settings.pop_items, [b]: {} });
   });
-  return card({ title: 'When a biome starts', cls: 'pop' },
-    toggle('pop_on', 'Auto pop', 'Uses potions when a biome starts'),
+  return card({ title: 'Potions', cls: 'pop' },
+    toggle('pop_on', 'Auto Potions', 'Uses picked potions when a biome starts, top of the list first. Add Obby blessing to a list to run the obby too (1 to 3 minutes)'),
     when('pop_on', el.pop, el.popEmpty, h('div', { class: 'pl-foot' }, el.addBiome)));
 }
 
 // ------------------------------------------------------------------ crafting
 function craftCard() {
-  const both = "Auto Heavenly Potion and Auto craft can't run together. Turn off %s first.";
-  const hp = oneOf(toggle('craft_hp', 'Auto Heavenly Potion', ''), 'craft_on', both.replace('%s', 'Auto craft'));
+  const both = "Can't run with %s. Turn it off first";
+  const hp = oneOf(toggle('craft_hp', 'Auto Heavenly Potion', ''), 'craft_on', both.replace('%s', 'Auto Craft'));
   el.hpHint = h('span', { class: 'hp' });
   hp.querySelector('.t > span').after(el.hpHint);
-  const auto = oneOf(toggle('craft_on', 'Auto craft', "Takes turns on these at Stella's cauldron: turns each one's Auto "
-    + 'on for its turn, adds everything and crafts'), 'craft_hp', both.replace('%s', 'Auto Heavenly Potion'));
+  const auto = oneOf(toggle('craft_on', 'Auto Craft', "Crafts picked items at Stella's cauldron, one by one"), 'craft_hp', both.replace('%s', 'Auto Heavenly Potion'));
 
   el.craft = h('div', { class: 'cl' });
   el.addCraft = h('select', { class: 'in', 'aria-label': 'Add an item' });
   el.addCraft.addEventListener('change', () => el.addCraft.value && put('craft_names', [...S.settings.craft_names, el.addCraft.value]));
-  const buy = when('craft_hp', toggle('craft_buy_lucky', 'Buy Lucky Potions', 'After each Heavenly Potion, walks to Flarg and buys the next lot. Off: the cauldron uses the Lucky Potions already in your bag, and Auto fishing is not needed'));
+  const buy = when('craft_hp', toggle('craft_buy_lucky', 'Buy Lucky Potions', 'Buys from Captain Flarg for the next Heavenly Potion. Needs Auto Fishing. Off: uses Lucky Potions already owned'));
   return card({ title: 'Crafting' }, hp, buy, auto,
     when('craft_on',
-      row('Items', 'One turn each, in this order', sub(el.craft), el.addCraft),
-      row('Each turn', 'Minutes on one item before the next', number('craft_every', { width: 72, label: 'Each turn' })),
-      toggle('craft_readd', 'Add all after item crafted', "Goes back to add everything for an item as soon as it's "
-        + 'crafted notification shows')));
+      row('Items to Craft', 'Top of the list first', sub(el.craft), el.addCraft),
+      row('Time per Item', 'Minutes before the next item', number('craft_every', { width: 72, label: 'Each turn' })),
+      toggle('craft_readd', 'Refill After Crafting', 'Adds all ingredients again right after each craft')));
 }
 
 function drawCraft() {
@@ -138,7 +165,7 @@ function drawCraft() {
   enterList(el.craft, names.length ? names : [null], n => n || '', n => n
     ? h('div', { class: 'ci' }, h('span', { text: n }), h('button', { class: 'b2 sm x', type: 'button', 'aria-label': 'Remove ' + n,
       text: '✕', onclick: () => put('craft_names', S.settings.craft_names.filter(x => x !== n)) }))
-    : h('div', { class: 'empty', text: 'Nothing picked yet' }));
+    : h('div', { class: 'empty', text: 'No items picked yet' }));
   const sig = names.join('|');
   if (el.addCraft._sig === sig) return;
   el.addCraft._sig = sig;
@@ -153,20 +180,20 @@ function chaliceCard() {
   el.chList = h('div', { class: 'cb' });
   el.chSum = h('span', { class: 'hp' });
   el.chLeft = h('span', { class: 'n' });
-  const now = row('Chalice boost', 'Biomes offered this hour, the total bonus and time left', sub(el.chList, el.chSum), el.chLeft);
+  const now = row('Chalice Boost', 'Biomes this hour, total bonus and time left', sub(el.chList, el.chSum), el.chLeft);
   return card({ title: 'Grail' },
-    row('Auto Chalice', "Offers the biome's item at the Grail when a picked biome starts. Every new "
-      + 'biome joins the boost and the hour starts again',
-      switchEl('chalice_on', 'Auto Chalice', () => modal({ title: 'Auto Chalice', text: 'Auto Chalice is unlikely to be useful for most players. '
-        + 'It lowers your fish points a lot, and is mostly worth it if you play for the leaderboard.',
-        buttons: [['Cancel', false], ['Turn on', true]], safe: false }))),
+    row('Auto Chalice', "Gives the biome's item to the Grail when a picked biome starts. Each new "
+      + 'biome adds to the boost and restarts its 1 hour timer',
+      switchEl('chalice_on', 'Auto Chalice', () => modal({ title: 'Auto Chalice', text: 'Most players do not need Auto Chalice. '
+        + 'It lowers fish points a lot, and is mostly worth it for the leaderboard.',
+        buttons: [['Cancel', false], ['Turn on', true]], safe: false, wait: 3 }))),
     when('chalice_on', row('Biomes', null, sub(el.chPick)), now));
 }
 
 export function chaliceLine(c, list, sum, left) {   // shared with the dashboard
   const on = c && c.active.length;
   enterList(list, on ? c.active : [null], b => b ? b.name : '', b => b
-    ? h('span', { class: 'cbi' }, dot(b.colour), b.name) : h('span', { class: 'dim', text: 'Nothing yet: starts when a picked biome comes up' }));
+    ? h('span', { class: 'cbi' }, dot(b.colour), b.name) : h('span', { class: 'dim', text: 'Nothing yet. Starts when a picked biome comes up' }));
   sum.textContent = on ? `+${c.luck}% luck, +${c.speed}% roll speed` : '';
   roll(left, on ? clock(c.left) : '');
 }
@@ -185,30 +212,29 @@ function gameCard() {
   el.quests = h('div');
   el.qNext = h('span', { class: 'n' });
   el.brk = chips('quest_break_biomes', { label: 'Breakthrough biomes' });
-  el.brkRow = row('Breakthrough biomes', 'Only takes Biome Breakthrough quests for these. None picked: every biome', sub(el.brk));
+  el.brkRow = row('Breakthrough Biomes', 'Biome Breakthrough quests for these only. All off = every biome', sub(el.brk));
   el.res = chips('quest_res_biomes', { label: 'Resonance biomes' });
-  el.resRow = row('Resonance biomes', 'Only takes Resonance quests for these. None picked: every biome', sub(el.res));
-  return card({ title: 'Memory Match and Quest Board', cls: 'wide' },
-    toggle('memory_on', 'Auto Memory Match', "Walks to the Memory Match stand when it's ready (every 12 hours) and plays "
-      + 'every pair from memory'),
-    when('memory_on', row('Rewards to skip', 'Click the useless ones. Every other reward is still matched; a skipped one '
-      + 'is never paired on purpose', sub(el.rewards))),
-    toggle('quest_on', 'Auto Quest Board', 'Auto claims and finishes quests. Toggle below'),
-    when('quest_on', row('Next board visit', 'Also goes when the Quests dot shows or a quest is done', el.qNext), el.quests,
-      toggle('quest_dismiss', 'Dismiss the rest', "Off: quests it won't do stay on the board and it pages past them"),
+  el.resRow = row('Resonance Biomes', 'Resonance quests for these only. All off = every biome', sub(el.res));
+  return card({ title: 'Memory Match, Quests and Fischl', cls: 'wide' },
+    toggle('memory_on', 'Auto Memory Match', 'Plays every 12 hours, when ready'),
+    when('memory_on', row('Rewards to Skip', 'Click rewards to skip. Tries to match the rest', sub(el.rewards))),
+    toggle('quest_on', 'Auto Quest Board', 'Takes, finishes and claims quests. Pick which below'),
+    when('quest_on', row('Next Visit', 'Also when a quest is done or a new one is ready', el.qNext), el.quests,
+      toggle('quest_dismiss', 'Dismiss Other Quests', 'Removes quests not turned on, so new ones show. Off: keeps them on the board'),
       el.brkRow,
       el.resRow,
-      toggle('quest_cap_on', 'Visit cap', 'Waits at least this long between board visits, unless a quest is ready to claim'),
-      when('quest_cap_on', row('Minutes between visits', null, number('quest_cap_min', { width: 72, label: 'Minutes between visits' }))),
-      row('Quests to dismiss', 'Comma-separated, e.g. Give Warp Potion to Jake. A quest with all those words is dismissed '
-        + 'instead of done. Tab fills in the quest shown; clicking away puts names right', questBox()),
-      row('Player Hunt aura', 'Put on in the public server; its skills are spammed',
+      toggle('quest_cap_on', 'Limit Visits', 'Waits between visits, unless a quest is ready to claim'),
+      when('quest_cap_on', row('Minutes Between Visits', null, number('quest_cap_min', { width: 72, label: 'Minutes between visits' }))),
+      row('Quests to Dismiss', 'Quest names with commas between them, like Give Warp Potion to Jake. Tab fills in the name shown', questBox()),
+      row('Player Hunt Aura', 'Aura for fights in the public server. MMacro keeps using its skills',
         text('hunt_aura', { width: 200, label: 'Player Hunt aura' }))),
-    toggle('fischl_on', 'Auto Fischl shop', 'Buys from his daily shop once a day, when it changes'),
-    when('fischl_on', toggle('fish_vip', 'VIP', 'Also buys the VIP card on his last page'),
-      toggle('vip_plus', 'VIP+', 'Also buys the two VIP+ cards on his last page'),
-      row('Never buy', 'Buys every item he sells except these', sub(chips('fischl_skip', { label: 'Never buy' }))),
-      row('Pay with Points', 'These are paid with dark points, the rest with Coins', sub(chips('fischl_points', { label: 'Pay with Points' })))));
+    toggle('fischl_on', 'Auto Fischl Shop', 'Buys from Fischl\'s daily shop once a day'),
+    when('fischl_on', toggle('fish_vip', 'VIP', 'Also buys the VIP card'),
+      toggle('vip_plus', 'VIP+', 'Also buys the two VIP+ cards'),
+      row('Never Buy', 'Buys everything Fischl sells except these', sub(chips('fischl_skip', { label: 'Never buy' }))),
+      row('Pay with Points', 'These cost dark points. The rest cost coins', sub(chips('fischl_points', { label: 'Pay with Points' })))),
+    toggle('dailyq_on', 'Auto Daily Quests', 'Finishes daily quests and claims them. Can use Lucky and Speed Potions, craft Fortune II or Haste I, '
+      + 'and run the Basic Blessing obby. If potions run out and Auto Fishing is on, buys more at the fishing shop'));
 }
 
 // Quests to dismiss: Tab takes the suggested name; leaving the box (or Enter) fixes every name
@@ -303,10 +329,9 @@ function showSkips() {
 
 // ------------------------------------------------------------------ page
 function decorate() {
-  for (const b of [...el.hold.querySelectorAll('.ch'), ...el.chPick.querySelectorAll('.ch'), ...el.brk.querySelectorAll('.ch'), ...el.res.querySelectorAll('.ch')])
+  for (const b of [...el.hold.querySelectorAll('.ch'), ...el.chPick.querySelectorAll('.ch'), ...el.brk.querySelectorAll('.ch'), ...el.bless.querySelectorAll('.ch'), ...el.res.querySelectorAll('.ch')])
     (b.querySelector('.dt') || b.insertBefore(dot(''), b.firstChild)).style.background = colour(b.dataset.v);
-  el.hpHint.textContent = `Turns the recipe's Auto on at Stella's cauldron once. With Buy Lucky Potions on, buys `
-    + `${info.luckies} at Flarg after each one is crafted (needs Auto fishing)`;
+  el.hpHint.textContent = `Heavenly Potions at Stella's cauldron. Each needs ${info.luckies} Lucky Potions`;
   el.pop._sig = null;
   drawPop(true);
 }
@@ -322,8 +347,8 @@ export default {
 
   tick(s) {
     const st = s.settings;
-    el.holdHint.textContent = (st.hold_biomes || []).length ? 'Waits these out: no SC, BR or Biome Selector until they end'
-      : 'Nothing, it rerolls in every biome';
+    el.holdHint.textContent = (st.hold_biomes || []).length ? 'No SC, BR or Biome Selector until they end'
+      : 'None picked: changes every biome';
     const pick = st.selector_biome;
     el.pickDot.style.background = colour(pick);
     el.pickHint.textContent = info.drives[pick] ? 'Uses the ' + info.drives[pick] : '';
@@ -332,8 +357,8 @@ export default {
     showSkips();
     chaliceLine(s.live.chalice, el.chList, el.chSum, el.chLeft);
     const q = s.live.quest_next;
-    el.qNext.textContent = q === false || q === undefined ? 'Soon after Start' : q === null ? 'On the Quests dot (slots full)'
-      : q < 60 ? 'Going now' : `In ${Math.ceil(q / 60)} min`;
+    el.qNext.textContent = q === false || q === undefined ? 'Soon after Start' : q === null ? 'When a quest is done'
+      : q < 60 ? 'Now' : `In ${Math.ceil(q / 60)} min`;
     for (const sw of el.kinds || []) if (sw !== document.activeElement) sw.checked = (st.quest_kinds || []).includes(sw._k);
     el.brkRow.hidden = !(st.quest_kinds || []).includes('biome');     // only with Biome Breakthrough on
     el.resRow.hidden = !(st.quest_kinds || []).includes('resonance');

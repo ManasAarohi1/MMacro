@@ -33,12 +33,15 @@ def start(app, args):
         if who:                     # Background mode needs it: the page asks once, then Start again
             return {'running': False, 'password_for': who}
         later(app, app.start)       # the tk Start button; its first run can take a while (screen reader loads)
+    elif mod(app).game.ABORT:       # still stopping: start again right after
+        app.start_again = True
     return {'running': app.running}
 
 
 def stop(app, args):
-    if app.running or app.bg_outer():           # Background mode: the run is in the other session
-        app.stop()
+    close = args.get('close') is True           # Roblox too
+    if app.running or app.bg_outer() or close:  # Background mode: the run is in the other session
+        app.stop(close=close)
     return {'running': app.running}
 
 

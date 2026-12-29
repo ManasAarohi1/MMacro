@@ -16,13 +16,13 @@ import bgmode
 import plat
 from webui import server, settings
 from webui.live_biomes import biome_counts, run_stats
-from webui.live_macro import live as macro_live
+from webui.live_accounts import live as accounts_live
 
 STATE = {'state': 'off', 'text': 'Off'}         # the Discord page shows this
-FEATURES = (('fish_on', 'Fishing'), ('auto_items', 'Items'), ('merchant_on', 'Merchants'), ('collect_on', 'Collect'),
-            ('eden_on', 'Eden'), ('pop_on', 'Auto pop'), ('selector_on', 'Biome Selector'), ('craft_on', 'Crafting'),
-            ('craft_hp', 'Heavenly'), ('quest_on', 'Quests'), ('memory_on', 'Memory Match'), ('equip_on', 'Aura equip'),
-            ('clip_on', 'Clips'), ('auto_reconnect', 'Reconnect'), ('anti_afk', 'Anti-AFK'), ('multi_on', 'Alts'))
+FEATURES = (('fish_on', 'Auto Fishing'), ('auto_items', 'Auto SC + BR'), ('merchant_on', 'Merchant Detection'), ('collect_on', 'Auto Merchant Buying'),
+            ('eden_on', 'Eden Detector'), ('pop_on', 'Auto Potions'), ('bless_on', 'Auto Obby Blessing'), ('selector_on', 'Auto Biome Selector'), ('craft_on', 'Auto Craft'),
+            ('craft_hp', 'Auto Heavenly Potion'), ('quest_on', 'Auto Quest Board'), ('memory_on', 'Auto Memory Match'), ('equip_on', 'Auto Equip Aura'),
+            ('clip_on', 'Clip Rare Auras'), ('auto_reconnect', 'Auto Reconnect'), ('anti_afk', 'Anti-AFK'), ('multi_on', 'Multi Macro'))
 PC = {'shutdown': ['shutdown', '/s', '/t', '60'], 'restart': ['shutdown', '/r', '/t', '60'], 'cancel': ['shutdown', '/a']}
 if plat.LINUX:
     PC = {'shutdown': ['shutdown', '-h', '+1'], 'restart': ['shutdown', '-r', '+1'], 'cancel': ['shutdown', '-c']}
@@ -35,19 +35,21 @@ RETRY_S = 60
 LIVE_S = 5                      # live view: a new picture this often
 LIVE_SLOW_S = 60                # Discord or Roblox not answering: wait up to this long between tries
 TOKEN_S = 14 * 60               # a server the bot is not in: Discord lets it edit its answer for 15 minutes
+REFUSE_S = 1.5                  # a refused Start says so by then
 TICK_S = 30                     # pause end and stuck checks
 LOOK_S = 60                     # stuck check: a picture this often while running
 SAME = 1.0                      # pictures closer than this (0-255 grey levels) look the same
 QUEUE_MAX = 8 << 20             # the main window's bot is off or can't send: stop adding
 HELP = (
-    ('Run', '`/start` `/stop` `/restart`\n`/status` is it running, biome, run time\n'
-            '`/pause 30` stop, start again in 30 min\n`/resume` start again now'),
-    ('Watch', '`/screenshot` a picture of Roblox\n`/live` a picture that updates while it runs. `seconds` sets how often\n'
-              '`/stats` `/biomes` what it found\n`/logs` the log'),
-    ('Alerts', '`/alerts` DMs, this channel or off\n`/summary 60` a report every 60 min\n'
-               '`/stuck 10` ping if Roblox is frozen 10 min'),
-    ('Settings', '`/features` on/off buttons\n`/setting` change any setting\n`/profile` load a profile'),
-    ('More', '`/rejoin` rejoin your server\n`/alts` `/alt` your alt accounts\n`/close` close MMacro\n'
+    ('Run', '`/start` `/stop` `/restart`\n`/status` shows if MMacro is running, the biome and the run time\n'
+            '`/pause 30` stops for 30 minutes, then starts again. Use `close_roblox` to close Roblox for that time too\n'
+            '`/resume` starts again now'),
+    ('Watch', '`/screenshot` a picture of Roblox\n`/live` a picture that keeps updating. `seconds` sets how often\n'
+              '`/stats` `/biomes` what MMacro did and found\n`/logs` the log file'),
+    ('Alerts', '`/alerts` send alerts to your DMs, this channel or nowhere\n`/summary 60` a summary every 60 minutes\n'
+               '`/stuck 10` pings you if Roblox is frozen for 10 minutes'),
+    ('Settings', '`/features` turn features on and off with buttons\n`/setting` change any setting\n`/profile` load a profile'),
+    ('More', '`/rejoin` rejoin the private server\n`/alts` `/alt` alt accounts\n`/close` close MMacro\n'
              '`/pc` shut down or restart the PC'),
 )
 _run = {'client': None, 'loop': None, 'thread': None, 'halt': threading.Event(), 'paused': 0}
@@ -93,11 +95,11 @@ def _restart(app):
         if not token:
             return _say('bad', 'Paste your bot token first')
         if importlib.util.find_spec('discord') is None:
-            return _say('bad', 'This MMacro was built without the Discord bot part')
+            return _say('bad', 'This copy has no Discord bot. Download MMacro again')
         owners = str(cfg.get('bot_owner') or '').strip()
         ids = [p.strip() for p in owners.split(',')] if owners else []
         if not all(re.fullmatch('[0-9]+', p) for p in ids):    # never fall back to the bot's owner on a typo
-            return _say('bad', 'Discord user ids are numbers only, with commas between them')
+            return _say('bad', 'Discord user IDs are only numbers, with commas between them')
         t = threading.Thread(target=_main, args=(app, token, [int(p) for p in ids], _run['halt']), daemon=True)
         _run['thread'] = t
         _say('wait', 'Connecting')
@@ -110,14 +112,14 @@ def _main(app, token, owners, halt):
         import discord
     except Exception as e:                  # a build with a broken copy
         _m(app).note('bot', 'ERROR bot_import_failed type=%s msg="%s"' % (type(e).__name__, e))
-        return _say('bad', 'The Discord bot part of this MMacro is broken (%s)' % type(e).__name__)
+        return _say('bad', 'Discord bot could not start (%s). Download MMacro again' % type(e).__name__)
     while not halt.is_set():
         try:
             asyncio.run(_serve(app, token, owners, halt))
         except discord.LoginFailure:
-            return _say('bad', 'Discord refused the token. Copy it again from the Developer Portal')
+            return _say('bad', 'Discord did not accept the token. Copy it again from the Developer Portal')
         except Exception as e:
-            _say('bad', 'Could not reach Discord (%s), trying again in a minute' % type(e).__name__)
+            _say('bad', 'Could not reach Discord (%s). Trying again in a minute' % type(e).__name__)
             _m(app).note('bot', 'WARN bot_offline type=%s msg="%s"' % (type(e).__name__, e))
             halt.wait(RETRY_S)
             continue
@@ -131,7 +133,7 @@ def value_of(key, text):
     t = text.strip()
     if kind == 'bool':
         if t.lower() not in ('on', 'off', 'true', 'false', 'yes', 'no'):
-            raise ValueError('%s is on or off' % key)
+            raise ValueError('%s can only be on or off' % key)
         return t.lower() in ('on', 'true', 'yes')
     if kind in ('int', 'float'):
         try:
@@ -283,9 +285,11 @@ async def _serve(app, token, owners, halt):
                     get = lambda k: settings.get(app, k)            # noqa: E731
                     running = await tk(lambda: running_now(app))
                     paused = _run['paused']
+                    if plat.WIN:
+                        plat.keep_awake(bool(paused))       # asleep, the pause would never end (only this thread's say)
                     if paused and time.time() >= paused:
                         _run['paused'] = 0
-                        if not running:
+                        if not running or m.game.ABORT:         # still stopping: it starts right after
                             await self.act(start_run, 'Pause over: starting')
                     now = time.monotonic()
                     if not (running and get('bot_stuck')) or await tk(lambda: in_limbo(app)):
@@ -299,7 +303,7 @@ async def _serve(app, token, owners, halt):
                         old = t
                         if not told and now - still >= get('bot_stuck_min') * 60:
                             told = True
-                            e = embed('Looks stuck', 'Roblox has not changed for %s. Rejoin?' % m.span(now - still), BAD)
+                            e = embed('Roblox looks frozen', 'Nothing has moved in Roblox for %s' % m.span(now - still), BAD)
                             e.set_image(url='attachment://shot.png')
                             await self.say(e, file=discord.File(io.BytesIO(png), 'shot.png'), view=Panel())
                 except ValueError:                  # no picture of Roblox, or a start refused (act said why)
@@ -346,14 +350,15 @@ async def _serve(app, token, owners, halt):
                 try:
                     if follow and not await tk(lambda: running_now(app)):
                         if not idle:
-                            await msg.edit(embed=embed('Live view paused', 'The macro is off. Pictures come back when it starts'),
+                            await msg.edit(embed=embed('Live view paused', 'MMacro is not running. Pictures come '
+                                                                           'back when it starts'),
                                            attachments=[])
                             idle = True
                         await asyncio.sleep(every)
                         continue
                     idle = False
                     jpg = await asyncio.to_thread(small, await grab())
-                    left = 'while the macro runs' if end == float('inf') else 'until %s' % clock(time.time() + end - t0)
+                    left = 'while MMacro runs' if end == float('inf') else 'until %s' % clock(time.time() + end - t0)
                     e = embed('Live view', 'A new picture every %d s, %s' % (every, left))
                     e.set_image(url='attachment://live.jpg')
                     e.timestamp = discord.utils.utcnow()
@@ -421,7 +426,7 @@ async def _serve(app, token, owners, halt):
     async def mine(i):
         if i.user.id in bot.owners:
             return True
-        await i.response.send_message(embed=embed('This MMacro only takes commands from its owners', colour=BAD), ephemeral=True)
+        await i.response.send_message(embed=embed('Only the owner of this MMacro can use this bot', colour=BAD), ephemeral=True)
         return False
 
     def quiet(i):
@@ -459,25 +464,31 @@ async def _serve(app, token, owners, halt):
         if live.get('biome'):
             e.add_field(name='Biome', value='%s (%s)' % (live['biome'], m.span(live.get('biome_since', 0))))
         if live.get('alts_running') is not None:
-            e.add_field(name='Alts running', value=str(live['alts_running']))
+            e.add_field(name='Alts open', value=str(live['alts_running']))
         bg = live.get('background') or {}
         if bg.get('on'):
-            e.add_field(name='Background mode', value='\n'.join(bg.get('lines') or ['On'])[:1024], inline=False)
+            e.add_field(name='Background Mode', value='\n'.join(bg.get('lines') or ['On'])[:1024], inline=False)
         recent = ', '.join('%s %s' % (r['name'], r['at']) for r in live.get('recent', [])[:5])
         if recent:
             e.add_field(name='Recent biomes', value=recent[:1024], inline=False)
         return e
 
     async def start_run():
+        app.gave_up = ''
         got = await do('start')
         _run['paused'] = 0              # started by hand: the pause is over
         if got.get('link_needed'):
-            raise ValueError('Background mode needs your private server link: /setting private_server')
+            raise ValueError('Background Mode needs a private server link: /setting private_server')
         if got.get('password_for'):
-            raise ValueError('Background mode needs the Windows password for %s once: press Start on the PC' % got['password_for'])
+            raise ValueError('Background Mode needs the Windows password of %s once. Press Start on the PC and '
+                             'type it there' % got['password_for'])
+        await asyncio.sleep(REFUSE_S)
+        if app.gave_up:                 # refused: the box is on the PC only
+            raise ValueError(app.gave_up)
         return embed('Starting', colour=GOOD)
 
     async def stop_run():
+        _run['paused'] = 0              # stopped for good, not till the pause ends
         await do('stop')
         return embed('Stopping', colour=BAD)
 
@@ -498,7 +509,7 @@ async def _serve(app, token, owners, halt):
                             png = f.read()
                         break
                 else:
-                    raise ValueError('The Background window sent no picture. Is it running?')
+                    raise ValueError('No picture came from the Background window. Is MMacro running?')
             else:
                 png = await asyncio.to_thread(m.game.shot_png)
         if not png:
@@ -510,24 +521,26 @@ async def _serve(app, token, owners, halt):
         e.set_image(url='attachment://shot.png')
         return e, discord.File(io.BytesIO(await grab()), 'shot.png')
 
+    def can_rejoin():
+        if not app.auto_reconnect.get():
+            raise ValueError('Turn on Auto Reconnect first: /setting auto_reconnect on')
+        if not app.bg_outer() and not m.game.deeplink(m.game.tidy_link(app.server.get())):     # Background mode never runs without one
+            raise ValueError('Add a private server link first: /setting private_server')
+
     async def rejoin_run():
         def go():
-            g = m.game
-            if not app.auto_reconnect.get():
-                raise ValueError('Turn on Auto reconnect first: /setting auto_reconnect on')
+            can_rejoin()
             if app.bg_outer():
                 return bgmode.send('rejoin')
             if not app.running:
-                raise ValueError('The macro is not running')
-            if not g.deeplink(g.tidy_link(app.server.get())):
-                raise ValueError('Add your private server link first: /setting private_server')
-            app.need_rejoin = g.ASKED
+                raise ValueError('MMacro is not running')
+            app.need_rejoin = m.game.ASKED
         await tk(go)
         return embed('Rejoining', colour=GOOD)
 
     async def flip_background():
         on = await tk(lambda: settings.put(app, 'bg_on', not settings.get(app, 'bg_on')))
-        return embed('Background mode %s' % ('on' if on else 'off'), colour=GOOD if on else BAD)
+        return embed('Background Mode is %s' % ('on' if on else 'off'), colour=GOOD if on else BAD)
 
     async def load_profile(name):
         from webui import actions_profiles as p
@@ -569,6 +582,7 @@ async def _serve(app, token, owners, halt):
             await bot.tree.on_error(i, error)
 
         async def go(self, i):
+            await i.response.defer(thinking=True, ephemeral=True)       # it can take longer than Discord's 3 s
             await reply(i, embed=await start_run(), ephemeral=True)
 
         async def halt(self, i):
@@ -589,7 +603,7 @@ async def _serve(app, token, owners, halt):
             await reply(i, embed=await flip_background(), ephemeral=True)
 
         async def profile(self, i):
-            await reply(i, embed=embed('Load which profile?'), view=Profiles(await profile_list()), ephemeral=True)
+            await reply(i, embed=embed('Load a profile'), view=Profiles(await profile_list()), ephemeral=True)
 
     class Profiles(discord.ui.View):
         def __init__(self, names):
@@ -651,7 +665,7 @@ async def _serve(app, token, owners, halt):
         async def on_error(self, i, error, item):
             await bot.tree.on_error(i, error)
 
-        @discord.ui.button(label='Yes, do it', style=discord.ButtonStyle.danger)
+        @discord.ui.button(label='Confirm', style=discord.ButtonStyle.danger)
         async def yes(self, i, b):
             await i.response.edit_message(embed=await self.fn(), view=None)
 
@@ -663,7 +677,7 @@ async def _serve(app, token, owners, halt):
         return await tk(lambda: {k: settings.get(app, k) for k, _ in FEATURES if k in settings.SETTINGS})
 
     def changeable():
-        return [k for k in settings.SETTINGS if k not in settings.SECRET and not k.startswith('bot_')]
+        return [k for k in settings.SETTINGS if k not in settings.SECRET and not k.startswith(('bot_', 'multi_hook'))]
 
     def alt_names():
         return [(a.get('name') or str(a.get('user_id')), str(a.get('user_id'))) for a in app.alts]
@@ -674,19 +688,20 @@ async def _serve(app, token, owners, halt):
 
     # -------------------------------------------------------------- slash commands
     def commands(tree):
-        @tree.command(description='Is MMacro running, the biome, run time, with Start / Stop buttons')
+        @tree.command(description='Running or stopped, the biome and run time, with Start and Stop buttons')
         async def status(i):
             await reply(i, embed=status_embed(await state()), view=Panel(), ephemeral=False)
 
-        @tree.command(description='Start the macro')
+        @tree.command(description='Start MMacro')
         async def start(i):
+            await i.response.defer(thinking=True, ephemeral=quiet(i))
             await reply(i, embed=await start_run())
 
-        @tree.command(description='Stop the macro')
+        @tree.command(description='Stop MMacro')
         async def stop(i):
             await reply(i, embed=await stop_run())
 
-        @tree.command(description='Stop the macro, wait for it, then start it again')
+        @tree.command(description='Stop MMacro, then start it again')
         async def restart(i):
             await i.response.defer(thinking=True, ephemeral=quiet(i))
             await do('stop')
@@ -695,10 +710,10 @@ async def _serve(app, token, owners, halt):
                     break
                 await asyncio.sleep(1)
             else:
-                raise ValueError('It is still stopping after 90 seconds')
+                raise ValueError('MMacro is still stopping after 90 seconds. Try again soon')
             await reply(i, embed=await start_run())
 
-        @tree.command(description='Close Roblox and join your private server again')
+        @tree.command(description='Close Roblox and rejoin the private server')
         async def rejoin(i):
             await reply(i, embed=await rejoin_run())
 
@@ -708,7 +723,7 @@ async def _serve(app, token, owners, halt):
             e, f = await screenshot()
             await i.followup.send(embed=e, file=f)
 
-        @tree.command(description='Fish, points, items, merchants and biomes counted')
+        @tree.command(description='How many fish, points, items, merchants and biomes')
         @app_commands.choices(view=[app_commands.Choice(name=v, value=v) for v in m.stats.VIEWS if v != 'Custom'])
         async def stats(i, view: str = 'Last run'):
             d = await tk(lambda: stats_for(view))
@@ -723,7 +738,7 @@ async def _serve(app, token, owners, halt):
                     e.add_field(name=title, value='\n'.join(lines)[:1024], inline=len(lines) < 6)
             await reply(i, embed=e)
 
-        @tree.command(description='Biomes seen, most first, and the latest ones')
+        @tree.command(description='Biomes MMacro saw, and the latest ones')
         async def biomes(i):
             counts, s = await tk(lambda: biome_counts(app)), await state()
             e = embed('Biomes (%d seen)' % counts['total'])
@@ -731,7 +746,7 @@ async def _serve(app, token, owners, halt):
             e.add_field(name='Latest', value='\n'.join('%s %s' % (r['at'], r['name']) for r in s['live'].get('recent', []))[:1024] or 'None yet')
             await reply(i, embed=e)
 
-        @tree.command(description='The last lines of logs.txt, or the whole file')
+        @tree.command(description='Last lines of logs.txt, or the whole file')
         async def logs(i, lines: app_commands.Range[int, 1, 200] = 25, whole_file: bool = False):
             path = os.path.join(m.game.APP_DIR, 'logs.txt')
             try:
@@ -747,8 +762,8 @@ async def _serve(app, token, owners, halt):
             else:
                 await reply(i, file=discord.File(io.BytesIO(tail.encode()), 'logs_tail.txt'))
 
-        @tree.command(description='See or change any setting, as on the MMacro page')
-        @app_commands.describe(key='Setting name', value='on/off, a number, text, or a list (Glitched, Dreamspace)')
+        @tree.command(description='See or change any MMacro setting')
+        @app_commands.describe(key='Setting name', value='on/off, a number, text, or a list (GLITCHED, DREAMSPACE)')
         async def setting(i, key: str, value: str = None):
             if key not in changeable():
                 raise ValueError('No setting called %s' % key)
@@ -764,9 +779,9 @@ async def _serve(app, token, owners, halt):
 
         @tree.command(description='Turn features on and off with buttons')
         async def features(i):
-            await reply(i, embed=embed('Features', 'Green is on. Press one to switch it.'), view=Switches(await switches()))
+            await reply(i, embed=embed('Features', 'Green is on. Press a feature to switch it.'), view=Switches(await switches()))
 
-        @tree.command(description='Load a saved profile or a built-in one (Idle, Fishing, Eden)')
+        @tree.command(description='Load a saved or built-in profile (Idle, Fishing, Eden)')
         async def profile(i, name: str):
             await reply(i, embed=await load_profile(name))
 
@@ -774,17 +789,17 @@ async def _serve(app, token, owners, halt):
         async def profile_names(i, typed: str):
             return await pick([(n, n) for n in await profile_list()], typed)
 
-        @tree.command(description='Your alt accounts: on or off, running, server, biome')
+        @tree.command(description='Alts, with the server and biome of each one')
         async def alts(i):
-            rows = (await tk(lambda: macro_live(app)))['alts']
-            if rows is None:
-                raise ValueError('Alt accounts are off: /setting multi_on on')
+            on, rows = await tk(lambda: (app.multi_on.get(), accounts_live(app)['acc_rows']))
+            if not on:
+                raise ValueError('Multi Macro is off. Turn it on with /setting multi_on on')
             lines = ['%s %s%s%s' % ('🟢' if a['running'] else '⚪' if a['on'] else '⛔', a['name'],
                                     ' · %s' % m.span(a['up']) if a['running'] else '',
-                                    ' · %s' % a['biome'] if a['biome'] else '') for a in rows]
+                                    ' · %s' % a['biome'] if a['biome'] else '',) if a['tone'] != 'bad' else '⚠️ %s · %s' % (a['name'], a['say']) for a in rows]
             await reply(i, embed=embed('Alts (%d)' % len(rows), '\n'.join(lines) or 'None added'))
 
-        @tree.command(description='Turn one alt account on or off')
+        @tree.command(description='Turn one alt on or off')
         async def alt(i, name: str, on: bool):
             ids = dict(await tk(alt_names))
             await do('alt_on', user_id=ids.get(name, name), on=on)
@@ -794,23 +809,26 @@ async def _serve(app, token, owners, halt):
         async def alt_pick(i, typed: str):
             return await pick(await tk(alt_names), typed)
 
-        @tree.command(description='Where alerts go: your DMs, this channel, or nowhere')
+        @tree.command(description='Send alerts to your DMs, this channel or nowhere')
         @app_commands.choices(where=[app_commands.Choice(name=n, value=n) for n in ('dm', 'here', 'off')])
         async def alerts(i, where: str):
             dest = str(i.channel_id) if where == 'here' else where
             await tk(lambda: m.game.save_settings({'bot_alerts': dest}))
             text = {'dm': 'Alerts come to your DMs', 'here': 'Alerts come to this channel', 'off': 'No alerts'}[where]
-            await reply(i, embed=embed(text, 'Same as the webhook: start and stop, rare biomes, merchants, Eden, clips, '
-                                             'reconnects and problems.', GOOD))
+            await reply(i, embed=embed(text, 'Same messages as the webhook: start and stop, rare '
+                                             'biomes, merchants, Eden, clips, reconnects and problems.' + (
+                                                 ' Merchant alerts have the private server link, so everyone '
+                                                 'here can use it.'
+                                                 if where == 'here' else ''), GOOD))
 
-        @tree.command(description='Close MMacro on the PC (stops the macro first)')
+        @tree.command(description='Close MMacro on the PC')
         async def close(i):
             async def go():
                 await do('close')
-                return embed('Closing MMacro', 'Stopping first if it was running. Press again once stopped to quit.', BAD)
+                return embed('Closing MMacro', 'If it was running, it stops first. Then use /close again.', BAD)
             await reply(i, embed=embed('Close MMacro?'), view=Sure(go))
 
-        @tree.command(description='Shut down or restart the PC in 60 seconds, or cancel that')
+        @tree.command(description='Shut down or restart the PC after 60 seconds, or cancel it')
         @app_commands.choices(action=[app_commands.Choice(name=n, value=n) for n in PC])
         async def pc(i, action: str):
             async def go():
@@ -821,9 +839,9 @@ async def _serve(app, token, owners, halt):
                 return await reply(i, embed=await go())
             await reply(i, embed=embed('%s the PC?' % action.capitalize()), view=Sure(go))
 
-        @tree.command(description='A picture of Roblox that updates while the macro runs. Minutes and seconds optional')
-        @app_commands.describe(minutes='Stop after this many minutes (empty: while the macro runs)',
-                               seconds='A new picture this often (1-60, default 5)')
+        @tree.command(description='A picture of Roblox that keeps updating while MMacro runs')
+        @app_commands.describe(minutes='Stop after this many minutes (empty = never)',
+                               seconds='Seconds between pictures (1 to 60, usually 5)')
         async def live(i, minutes: app_commands.Range[int, 1, 720] = None, seconds: app_commands.Range[int, 1, 60] = LIVE_S):
             e, cap = embed('Live view', 'Starting'), None
             try:
@@ -836,19 +854,25 @@ async def _serve(app, token, owners, halt):
                 else:                                               # the bot can't post here: your DMs
                     msg = await (await bot.fetch_user(i.user.id)).send(embed=e, view=LiveStop())
             bot.start_live(msg, minutes, seconds, cap)
-            how = 'For %d minutes' % minutes if minutes else 'While the macro runs, paused while it is off'
+            how = 'For %d minutes' % minutes if minutes else 'Runs while MMacro runs'
             if cap:
                 how = 'Up to 15 minutes here (Discord\'s limit for a bot that isn\'t in this server)'
             await reply(i, embed=embed('Live view on', how + '. Press Stop live view under it to end it.', GOOD), ephemeral=True)
 
-        @tree.command(description='Stop now and start again by itself after some minutes')
-        async def pause(i, minutes: app_commands.Range[int, 1, 1440]):
-            await do('stop')
-            _run['paused'] = time.time() + minutes * 60
-            await reply(i, embed=embed('Paused until %s' % clock(_run['paused']), '/resume starts it sooner', BAD))
+        @tree.command(description='Stop now, start again after some minutes')
+        @app_commands.describe(minutes='Start again after this many minutes',
+                               close_roblox='Close Roblox too. It opens again by itself')
+        async def pause(i, minutes: app_commands.Range[int, 1, 1440], close_roblox: bool = False):
+            if close_roblox:
+                await tk(can_rejoin)            # else nothing could open it again
+            _run['paused'] = time.time() + minutes * 60     # first: a busy app still gets the stop
+            await do('stop', close=close_roblox)
+            await reply(i, embed=embed('Paused until %s' % clock(_run['paused']), '%s/resume starts it sooner' % (
+                'Roblox closes too, and opens again then. ' if close_roblox else ''), BAD))
 
-        @tree.command(description='End a pause and start now')
+        @tree.command(description='End the pause and start now')
         async def resume(i):
+            await i.response.defer(thinking=True, ephemeral=quiet(i))
             _run['paused'] = 0
             await reply(i, embed=await start_run())
 
@@ -858,17 +882,20 @@ async def _serve(app, token, owners, halt):
             await tk(lambda: settings.put(app, on, minutes > 0))
             await reply(i, embed=embed(title % max(lo, minutes), colour=GOOD) if minutes else embed('Off', colour=BAD))
 
-        @tree.command(name='summary', description='Run time, stats and biomes every some minutes while running (0 = off)')
+        @tree.command(name='summary', description='A summary every few minutes while MMacro runs (0 = off)')
         async def summary_every(i, minutes: app_commands.Range[int, 0, 1440]):
-            await every(i, 'summary_on', 'summary_min', 5, minutes, 'A summary every %d minutes while running')
+            await every(i, 'summary_on', 'summary_min', 5, minutes, 'A summary every %d minutes while '
+                                                                    'MMacro runs')
 
-        @tree.command(name='stuck', description='Ping with a picture when Roblox has not changed for some minutes (0 = off)')
+        @tree.command(name='stuck', description='Ping with a picture when Roblox looks frozen for this many '
+                                                'minutes (0 = off)')
         async def stuck_after(i, minutes: app_commands.Range[int, 0, 240]):
-            await every(i, 'bot_stuck', 'bot_stuck_min', 3, minutes, 'Stuck alert after %d minutes without a change')
+            await every(i, 'bot_stuck', 'bot_stuck_min', 3, minutes, 'A ping when Roblox looks frozen for '
+                                                                     '%d minutes')
 
         @tree.command(description='What each command does, in plain words')
         async def help(i):
-            e = embed('MMacro commands', 'Type / and pick one. Numbers are minutes')
+            e = embed('MMacro commands', 'Type / and pick one. Numbers are in minutes')
             for title, text in HELP:
                 e.add_field(name=title, value=text, inline=False)
             await reply(i, embed=e, ephemeral=True)

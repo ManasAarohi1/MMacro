@@ -128,7 +128,7 @@ def _post_key(code, up):
         flags |= MOD_MASK[m]
     e = Q.CGEventCreateKeyboardEvent(None, code, not up)
     if e is None:
-        raise OSError('macOS refused a key press (is Accessibility allowed for MMacro?)')
+        raise OSError('macOS refused a key press. Allow MMacro under Accessibility')
     Q.CGEventSetFlags(e, flags)
     with _g().INPUT_LOCK:
         Q.CGEventPost(Q.kCGHIDEventTap, e)
@@ -221,8 +221,8 @@ def _type_keys(term, clear=True):
     if clear:
         g.wipe(g.CLEAR_TAPS)
     for ch in term:
-        g.type_char(ch)
-        g.paced(g.STEP_DELAY)
+        g.type_char(ch, 0.06)                   # a slow game loses letters typed faster
+        g.paced(2 * g.STEP_DELAY)
 
 
 # ponytail: only the clipboard's text is kept and put back; a copied picture or file is lost after a paste
@@ -603,9 +603,16 @@ def player_command(scheme):
     return None
 
 
+ROBLOX_APP = 'com.roblox.RobloxPlayer'
+
+
 def open_link(target, say=lambda m: None):
-    """Open a roblox:// or web link the normal Mac way."""
-    subprocess.Popen(['open', target], close_fds=True)
+    """Open a roblox:// or web link the normal Mac way. With alts open, a roblox link starts a new Roblox itself:
+    a launcher such as AppleBlox closes every Roblox first, and a running Roblox would take the link."""
+    cmd = ['open', target]
+    if target.split(':', 1)[0].lower() in ('roblox', 'roblox-player') and _g()._alts('pid'):
+        cmd = ['open', '-n', '-b', ROBLOX_APP, target]
+    subprocess.Popen(cmd, close_fds=True)
     say('link_opened exe=open')
 
 

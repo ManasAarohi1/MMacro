@@ -17,7 +17,8 @@ FOLDER = os.path.join(game.APP_DIR, 'bug reports')
 LOG_TAIL = 2 << 20                  # last 2 MB of each log
 SMALL = 4 << 10                     # some networks cut the link after ~16 KB, so the retry stays well under
 HIDDEN = '(hidden)'
-SECRET_KEY = re.compile(r'pw|pass|pin|webhook|hook|server|link|url|cookie|token|secret|ping|user|account|owner|^bg_second$', re.I)
+SECRET_KEY = re.compile(r'pw|pass|pin|webhook|hook|server|link|url|cookie|token|secret|ping|user|account|owner|^bg_second$'
+                        r'|^bg_ready$|^bg_refused$|^bot_alerts$|^multi_cpu_exempt$|^multi_sol_skip(_sc|_br)?$|^multi_fish_vip$', re.I)
 SECRET_TEXT = re.compile(r'https?://\S+|discord(?:app)?\.gg/\S+|roblox\.com/\S+|roblox(?:-player)?:\S+|_\|WARNING[^\s"\']*'
                          r'|[\w+/=-]{40,}|[\w-]{20,}\.[\w-]{6,}\.[\w-]{20,}', re.I)
 
@@ -57,18 +58,31 @@ def tail(path):
     return data.decode('utf-8', 'replace')
 
 
+def names():
+    """The Windows accounts and alts: the settings hide them, but the log says them."""
+    cfg = game.load_settings()
+    try:
+        with open(os.path.join(game.APP_DIR, 'accounts.json'), encoding='utf-8') as f:
+            alts = [a.get('name') for a in json.load(f)]
+    except (OSError, ValueError, AttributeError, TypeError):
+        alts = []
+    return [str(n) for n in [cfg.get('bg_rdp_user'), cfg.get('bg_second'), *alts] if n and len(str(n)) >= 3]
+
+
 def make(wrong, facts=''):
     """Saves the zip in FOLDER and returns its path."""
+    hide = '|'.join(map(re.escape, names()))
+    out = lambda s: re.sub(r'(?<!\w)(?:%s)(?!\w)' % hide, HIDDEN, clean_text(s), flags=re.I) if hide else clean_text(s)
     os.makedirs(FOLDER, exist_ok=True)
     path = os.path.join(FOLDER, time.strftime('MMacro bug report %Y-%m-%d %H%M%S.zip'))
     text = 'What went wrong:\n%s\n\n%s\nMade %s\n' % (wrong.strip(), facts, time.strftime('%Y-%m-%d %H:%M:%S %z'))
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
-        z.writestr('report.txt', clean_text(text))
+        z.writestr('report.txt', out(text))
         z.writestr('settings.json', json.dumps(clean(game.load_settings()), indent=2))
         for name in ('logs.txt', 'crash.txt', 'startup_error.txt'):
             log = tail(os.path.join(game.APP_DIR, name))
             if log:
-                z.writestr(name, clean_text(log))
+                z.writestr(name, out(log))
     return path
 
 
@@ -97,7 +111,7 @@ def post(text, data, version):
         try:
             why = json.load(e)['error']
         except (ValueError, KeyError, TypeError):
-            why = 'the report server said %d' % e.code
+            why = 'the report server had a problem (%d)' % e.code
         raise OSError(why)
     except OSError as e:
         raise ConnectionError('could not reach the report server (%s)' % getattr(e, 'reason', e))

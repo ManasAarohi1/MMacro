@@ -9,7 +9,7 @@ def _accounts(key, own):
         from webui.settings import mod
         saved = mod(app).game.load_settings().get(key) or ''
         names = [n for n in bgmode.accounts() if own or not bgmode.is_me(n)]
-        return [('', 'Pick an account')] + [(n, n + (' (you)' if bgmode.is_me(n) else '')) for n in dict.fromkeys(names + [saved]) if n]
+        return [('', 'Pick an account')] + [(n, n + (' (current user)' if bgmode.is_me(n) else '')) for n in dict.fromkeys(names + [saved]) if n]
     return choices
 
 

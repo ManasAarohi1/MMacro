@@ -15,7 +15,7 @@
 .shop .sg-b:hover, .shop .sg-b[aria-pressed="true"] { color: var(--text); }
 .shop .sg-n { margin-left: 6px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .shop .sg-n:empty { display: none; }
-.shop-add { display: flex; gap: 8px; margin-bottom: 4px; }
+.shop-add { display: flex; gap: 8px; margin-bottom: 12px; }
 .shop-add input { flex: 1; }
 .shop-add select { width: 96px; }
 .shop-head, .shop-it { display: grid; grid-template-columns: minmax(0, 1fr) 88px 28px; gap: 12px; align-items: center; }
